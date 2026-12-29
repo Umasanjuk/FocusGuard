@@ -1,0 +1,245 @@
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+PRAGMA recursive_triggers = ON;
+
+CREATE TABLE user_profile (
+    id                      TEXT NOT NULL PRIMARY KEY CHECK (
+        length(id) = 36 AND id GLOB '????????-????-4???-[89ab]???-????????????'
+        AND length(replace(id,'-','')) = 32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'),
+    full_name               TEXT NOT NULL,
+    email                   TEXT NOT NULL UNIQUE,
+    phone_number            TEXT NOT NULL,
+    age                     INTEGER NOT NULL CHECK (typeof(age) = 'integer' AND age BETWEEN 5 AND 120),
+    protection_mode         TEXT NOT NULL CHECK (protection_mode IN ('COGNITIVE_FRICTION', 'GENTLE_WELLNESS')),
+    remind                  INTEGER NOT NULL DEFAULT 0 CHECK (remind IN (0,1)),
+    bedtime_start           INTEGER CHECK (bedtime_start BETWEEN 0 AND 1439),
+    bedtime_end             INTEGER CHECK (bedtime_end BETWEEN 0 AND 1439),
+    is_onboarding_complete  INTEGER NOT NULL DEFAULT 0 CHECK (is_onboarding_complete IN (0, 1)),
+    sync_status             TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED')),
+    created_at              TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at              TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (protection_mode = CASE WHEN age < 30 THEN 'COGNITIVE_FRICTION' ELSE 'GENTLE_WELLNESS' END),
+    CHECK ((bedtime_start IS NULL AND bedtime_end IS NULL) OR
+           (bedtime_start IS NOT NULL AND bedtime_end IS NOT NULL AND bedtime_start <> bedtime_end))
+);
+
+CREATE TRIGGER trg_lock_user_age_and_mode
+BEFORE UPDATE ON user_profile
+WHEN OLD.is_onboarding_complete = 1
+ AND (NEW.is_onboarding_complete <> 1 OR NEW.id <> OLD.id OR NEW.age <> OLD.age OR NEW.protection_mode != OLD.protection_mode)
+BEGIN
+    SELECT RAISE(ABORT, 'Age and protection_mode are immutable after onboarding.');
+END;
+
+CREATE TRIGGER trg_single_profile
+BEFORE INSERT ON user_profile WHEN EXISTS (SELECT 1 FROM user_profile)
+BEGIN
+    SELECT RAISE(ABORT, 'A local profile already exists.');
+END;
+
+CREATE TRIGGER trg_protect_profile
+BEFORE DELETE ON user_profile WHEN OLD.is_onboarding_complete = 1
+BEGIN
+    SELECT RAISE(ABORT, 'A completed profile cannot be deleted by a row operation.');
+END;
+
+CREATE TABLE app_limits (
+    id                      TEXT NOT NULL PRIMARY KEY CHECK (
+        length(id) = 36 AND id GLOB '????????-????-4???-[89ab]???-????????????'
+        AND length(replace(id,'-','')) = 32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'),
+    user_id                 TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE,
+    package_name            TEXT NOT NULL,
+    app_label               TEXT NOT NULL,
+    daily_limit_minutes     INTEGER NOT NULL CHECK (typeof(daily_limit_minutes) = 'integer' AND daily_limit_minutes BETWEEN 1 AND 1440),
+    extension_minutes       INTEGER NOT NULL DEFAULT 5 CHECK (extension_minutes IN (5, 10)),
+    max_daily_lives         INTEGER NOT NULL DEFAULT 3 CHECK (max_daily_lives = 3),
+    cooldown_seconds        INTEGER NOT NULL DEFAULT 30 CHECK (cooldown_seconds = 30),
+    tracking_since_ms       INTEGER NOT NULL DEFAULT 0 CHECK (tracking_since_ms >= 0),
+    observed_until_ms       INTEGER NOT NULL DEFAULT 0 CHECK (observed_until_ms >= 0),
+    next_date               TEXT,
+    next_minutes            INTEGER CHECK (next_minutes BETWEEN 1 AND 1440),
+    next_extension          INTEGER CHECK (next_extension IN (5,10)),
+    next_active             INTEGER CHECK (next_active IN (0,1)),
+    is_active               INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    sync_status             TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED')),
+    created_at              TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at              TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (length(trim(package_name)) > 0 AND length(trim(app_label)) > 0),
+    CHECK ((next_date IS NULL AND next_minutes IS NULL AND next_extension IS NULL AND next_active IS NULL)
+        OR (next_date IS NOT NULL AND next_minutes IS NOT NULL AND next_extension IS NOT NULL AND next_active IS NOT NULL)),
+    UNIQUE (user_id, package_name)
+);
+
+CREATE TABLE focus_schedules (
+    id                      TEXT NOT NULL PRIMARY KEY CHECK (
+        length(id) = 36 AND id GLOB '????????-????-4???-[89ab]???-????????????'
+        AND length(replace(id,'-','')) = 32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'),
+    user_id                 TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE,
+    title                   TEXT NOT NULL,
+    start_time_hhmm         TEXT NOT NULL CHECK (start_time_hhmm GLOB '[0-2][0-9]:[0-5][0-9]' AND start_time_hhmm < '24:00'),
+    end_time_hhmm           TEXT NOT NULL CHECK (end_time_hhmm GLOB '[0-2][0-9]:[0-5][0-9]' AND end_time_hhmm < '24:00' AND end_time_hhmm <> start_time_hhmm),
+    days_of_week            TEXT NOT NULL CHECK (days_of_week <> '' AND days_of_week NOT GLOB '*[^1-7,]*'
+        AND days_of_week NOT LIKE '%,,%' AND days_of_week NOT LIKE ',%' AND days_of_week NOT LIKE '%,'),
+    strict_lock             INTEGER NOT NULL DEFAULT 1 CHECK (strict_lock IN (0, 1)),
+    is_enabled              INTEGER NOT NULL DEFAULT 1 CHECK (is_enabled IN (0, 1)),
+    sync_status             TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED')),
+    created_at              TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at              TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE schedule_apps (
+    id                      TEXT NOT NULL PRIMARY KEY CHECK (
+        length(id) = 36 AND id GLOB '????????-????-4???-[89ab]???-????????????'
+        AND length(replace(id,'-','')) = 32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'),
+    schedule_id             TEXT NOT NULL REFERENCES focus_schedules(id) ON DELETE CASCADE,
+    limit_id                TEXT NOT NULL REFERENCES app_limits(id) ON DELETE CASCADE,
+    sync_status             TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING','SYNCED')),
+    UNIQUE (schedule_id, limit_id)
+);
+
+CREATE TABLE daily_usage_logs (
+    id                          TEXT NOT NULL PRIMARY KEY CHECK (
+        length(id) = 36 AND id GLOB '????????-????-4???-[89ab]???-????????????'
+        AND length(replace(id,'-','')) = 32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'),
+    user_id                     TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE,
+    package_name                TEXT NOT NULL,
+    usage_date                  TEXT NOT NULL CHECK (length(usage_date) = 10 AND date(usage_date, '+0 days') IS usage_date),
+    used_remainder_ms           INTEGER NOT NULL DEFAULT 0 CHECK (used_remainder_ms BETWEEN 0 AND 999),
+    overrun_ms                  INTEGER NOT NULL DEFAULT 0 CHECK (overrun_ms >= 0),
+    is_partial                  INTEGER NOT NULL DEFAULT 0 CHECK (is_partial IN (0,1)),
+    pending_question_id         TEXT REFERENCES question_bank(id) ON DELETE RESTRICT,
+    pending_attempt_id          TEXT UNIQUE,
+    cooldown_elapsed_ms         INTEGER,
+    cooldown_boot               INTEGER,
+    used_seconds                INTEGER NOT NULL DEFAULT 0 CHECK (used_seconds >= 0),
+    granted_extension_seconds   INTEGER NOT NULL DEFAULT 0 CHECK (granted_extension_seconds >= 0),
+    extensions_count            INTEGER NOT NULL DEFAULT 0 CHECK (extensions_count >= 0),
+    lives_remaining             INTEGER NOT NULL DEFAULT 3 CHECK (lives_remaining BETWEEN 0 AND 3),
+    cooldown_until_utc          TEXT,
+    is_hard_locked              INTEGER NOT NULL DEFAULT 0 CHECK (is_hard_locked IN (0, 1)),
+    sync_status                 TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED')),
+    updated_at                  TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (is_hard_locked = (lives_remaining = 0)),
+    CHECK ((pending_question_id IS NULL) = (pending_attempt_id IS NULL)),
+    CHECK ((cooldown_until_utc IS NULL) = (cooldown_elapsed_ms IS NULL)
+       AND (cooldown_boot IS NULL) = (cooldown_elapsed_ms IS NULL)),
+    FOREIGN KEY (user_id, package_name) REFERENCES app_limits(user_id, package_name) ON DELETE RESTRICT,
+    UNIQUE (user_id, package_name, usage_date)
+);
+
+CREATE TABLE question_bank (
+    id                      TEXT NOT NULL PRIMARY KEY CHECK (
+        length(id) = 36 AND id GLOB '????????-????-4???-[89ab]???-????????????'
+        AND length(replace(id,'-','')) = 32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'),
+    category                TEXT NOT NULL CHECK (category IN ('GK', 'APTITUDE', 'REASONING', 'STUDY_NOTES')),
+    difficulty              INTEGER NOT NULL CHECK (difficulty BETWEEN 1 AND 3),
+    question_text           TEXT NOT NULL,
+    option_a                TEXT NOT NULL,
+    option_b                TEXT NOT NULL,
+    option_c                TEXT NOT NULL,
+    option_d                TEXT NOT NULL,
+    correct_option          TEXT NOT NULL CHECK (correct_option IN ('A', 'B', 'C', 'D')),
+    explanation             TEXT,
+    source_type             TEXT NOT NULL DEFAULT 'BUILTIN' CHECK (source_type IN ('BUILTIN', 'AI_STUDY_NOTE')),
+    sync_status             TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING','SYNCED')),
+    times_shown             INTEGER NOT NULL DEFAULT 0 CHECK (times_shown >= 0),
+    last_shown_at           TEXT,
+    created_at              TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE unlock_attempts (
+    id                          TEXT NOT NULL PRIMARY KEY CHECK (
+        length(id) = 36 AND id GLOB '????????-????-4???-[89ab]???-????????????'
+        AND length(replace(id,'-','')) = 32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'),
+    user_id                     TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE,
+    package_name                TEXT NOT NULL,
+    usage_date                  TEXT NOT NULL CHECK (length(usage_date) = 10 AND date(usage_date, '+0 days') IS usage_date),
+    question_id                 TEXT NOT NULL REFERENCES question_bank(id) ON DELETE RESTRICT,
+    selected_option             TEXT NOT NULL CHECK (selected_option IN ('A', 'B', 'C', 'D')),
+    is_correct                  INTEGER NOT NULL CHECK (is_correct IN (0, 1)),
+    extension_granted_minutes   INTEGER NOT NULL DEFAULT 0 CHECK (extension_granted_minutes IN (0,5,10)),
+    lives_after_attempt         INTEGER NOT NULL CHECK (lives_after_attempt BETWEEN 0 AND 3),
+    sync_status                 TEXT NOT NULL DEFAULT 'PENDING' CHECK (sync_status IN ('PENDING', 'SYNCED')),
+    attempted_ms                INTEGER NOT NULL CHECK (attempted_ms >= 0),
+    elapsed_ms                  INTEGER NOT NULL CHECK (elapsed_ms >= 0),
+    boot_count                  INTEGER NOT NULL,
+    attempted_at                TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id, package_name, usage_date)
+        REFERENCES daily_usage_logs(user_id, package_name, usage_date) ON DELETE RESTRICT
+);
+
+CREATE INDEX idx_app_limits_active ON app_limits (user_id, is_active, package_name);
+CREATE INDEX idx_daily_usage_lookup ON daily_usage_logs (user_id, usage_date, package_name);
+CREATE INDEX idx_question_selection ON question_bank (category, difficulty, times_shown, last_shown_at);
+CREATE INDEX idx_unlock_attempts_history ON unlock_attempts (user_id, usage_date, package_name);
+
+-- The service checks the current day, schedule and elapsed cooldown in the same
+-- transaction. The database verifies the outstanding offer and every ledger value.
+CREATE TRIGGER trg_verify_attempt
+BEFORE INSERT ON unlock_attempts
+WHEN NOT EXISTS (
+    SELECT 1 FROM daily_usage_logs d
+    JOIN app_limits a ON a.user_id=d.user_id AND a.package_name=d.package_name
+    JOIN user_profile p ON p.id=d.user_id
+    JOIN question_bank q ON q.id=d.pending_question_id
+    WHERE d.user_id=NEW.user_id AND d.package_name=NEW.package_name AND d.usage_date=NEW.usage_date
+      AND p.is_onboarding_complete=1 AND p.protection_mode='COGNITIVE_FRICTION'
+      AND a.is_active=1 AND d.lives_remaining>0
+      AND d.used_seconds*1000+d.used_remainder_ms >=
+            (a.daily_limit_minutes*60+d.granted_extension_seconds)*1000+d.overrun_ms
+      AND d.pending_attempt_id=NEW.id AND d.pending_question_id=NEW.question_id
+      AND q.difficulty=min(3, d.extensions_count+1)
+      AND NEW.is_correct=(NEW.selected_option=q.correct_option)
+      AND NEW.extension_granted_minutes=NEW.is_correct*a.extension_minutes
+      AND NEW.lives_after_attempt=d.lives_remaining-(1-NEW.is_correct)
+      AND d.cooldown_until_utc IS NULL
+)
+BEGIN
+    SELECT RAISE(ABORT, 'Stale offer or invalid grade.');
+END;
+
+CREATE TRIGGER trg_apply_attempt
+AFTER INSERT ON unlock_attempts
+BEGIN
+    UPDATE daily_usage_logs
+    SET pending_question_id=NULL, pending_attempt_id=NULL,
+        lives_remaining=NEW.lives_after_attempt, is_hard_locked=(NEW.lives_after_attempt=0),
+        cooldown_until_utc=CASE WHEN NEW.is_correct=0 THEN
+            strftime('%Y-%m-%dT%H:%M:%fZ', (NEW.attempted_ms+30000)/1000.0, 'unixepoch') END,
+        cooldown_elapsed_ms=CASE WHEN NEW.is_correct=0 THEN NEW.elapsed_ms+30000 END,
+        cooldown_boot=CASE WHEN NEW.is_correct=0 THEN NEW.boot_count END,
+        overrun_ms=CASE WHEN NEW.is_correct=1 THEN
+            used_seconds*1000+used_remainder_ms - (granted_extension_seconds +
+                (SELECT daily_limit_minutes*60 FROM app_limits
+                 WHERE user_id=NEW.user_id AND package_name=NEW.package_name))*1000
+            ELSE overrun_ms END,
+        granted_extension_seconds=granted_extension_seconds+NEW.extension_granted_minutes*60,
+        extensions_count=extensions_count+NEW.is_correct,
+        updated_at=datetime('now'), sync_status='PENDING'
+    WHERE user_id=NEW.user_id AND package_name=NEW.package_name AND usage_date=NEW.usage_date;
+END;
+
+CREATE TRIGGER trg_immutable_attempt
+BEFORE UPDATE OF id,user_id,package_name,usage_date,question_id,selected_option,is_correct,
+                 extension_granted_minutes,lives_after_attempt,attempted_at,attempted_ms,elapsed_ms,boot_count
+ON unlock_attempts
+BEGIN
+    SELECT RAISE(ABORT, 'Submitted answers are immutable.');
+END;
+
+CREATE TRIGGER trg_keep_attempt
+BEFORE DELETE ON unlock_attempts
+BEGIN
+    SELECT RAISE(ABORT, 'Submitted answers are immutable.');
+END;
+
+CREATE TRIGGER trg_no_revival
+BEFORE UPDATE ON daily_usage_logs
+WHEN NEW.lives_remaining > OLD.lives_remaining OR NEW.is_hard_locked < OLD.is_hard_locked
+    OR NEW.user_id <> OLD.user_id OR NEW.package_name <> OLD.package_name OR NEW.usage_date <> OLD.usage_date
+    OR NEW.granted_extension_seconds < OLD.granted_extension_seconds
+    OR NEW.extensions_count < OLD.extensions_count
+    OR NEW.used_seconds*1000+NEW.used_remainder_ms < OLD.used_seconds*1000+OLD.used_remainder_ms
+BEGIN
+    SELECT RAISE(ABORT, 'Daily counters cannot be rolled back.');
+END;

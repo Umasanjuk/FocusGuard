@@ -1,0 +1,78 @@
+name: focusguard
+x-probe: &probe
+  test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+  interval: 3s
+  timeout: 3s
+  retries: 20
+  start_period: 5s
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: focusguard
+      POSTGRES_DB: focusguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck: *probe
+
+  api:
+    build:
+      context: .
+      target: api
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      CONTACT_ENCRYPTION_KEY: ${CONTACT_ENCRYPTION_KEY:?Set CONTACT_ENCRYPTION_KEY}
+      EMAIL_LOOKUP_KEY: ${EMAIL_LOOKUP_KEY:?Set EMAIL_LOOKUP_KEY}
+      MOCK_LLM: ${MOCK_LLM:-true}
+      LLM_ENDPOINT: ${LLM_ENDPOINT:-https://api.openai.com/v1/chat/completions}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY}
+      CORS_ORIGINS: ${CORS_ORIGINS:-[]}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 5
+      start_period: 20s
+
+  db-test:
+    profiles: [test]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: focusguard_test
+      POSTGRES_DB: focusguard_test
+      POSTGRES_PASSWORD: ${TEST_DB_PASSWORD:-}
+    tmpfs:
+      - /var/lib/postgresql/data
+    networks: [testing]
+    healthcheck: *probe
+
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      target: test
+    environment:
+      POSTGRES_USER: focusguard_test
+      POSTGRES_DB: focusguard_test
+      POSTGRES_HOST: db-test
+      POSTGRES_PASSWORD: ${TEST_DB_PASSWORD:-}
+    depends_on:
+      db-test:
+        condition: service_healthy
+    networks: [testing]
+
+networks:
+  testing:
+    internal: true
+volumes:
+  pgdata:

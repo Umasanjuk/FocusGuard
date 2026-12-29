@@ -1,0 +1,10 @@
+<resources>
+    <string name="disclosure">Detects when you open or leave selected apps to measure time and show your chosen limits. FocusGuard uses app identifiers and times on this device. It does not inspect screen text or perform gestures.</string>
+    <style name="NormalTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F7F6F0</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="LaunchTheme" parent="NormalTheme">
+        <item name="android:windowBackground">#17372F</item>
+    </style>
+</resources>

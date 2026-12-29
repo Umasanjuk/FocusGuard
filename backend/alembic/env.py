@@ -1,0 +1,33 @@
+import asyncio
+
+from sqlalchemy import pool
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from alembic import context
+from app.core.config import DatabaseSettings
+from app.models import Base
+
+
+def migrate(connection):
+    context.configure(connection=connection, target_metadata=Base.metadata, compare_type=True)
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+async def online():
+    engine = create_async_engine(
+        DatabaseSettings().url, poolclass=pool.NullPool, hide_parameters=True
+    )
+    try:
+        async with engine.connect() as conn:
+            await conn.run_sync(migrate)
+    finally:
+        await engine.dispose()
+
+
+if context.is_offline_mode():
+    context.configure(dialect_name="postgresql", target_metadata=Base.metadata, literal_binds=True)
+    with context.begin_transaction():
+        context.run_migrations()
+else:
+    asyncio.run(online())

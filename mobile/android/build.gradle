@@ -1,0 +1,20 @@
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.buildDir = "../build"
+subprojects { project.buildDir = "${rootProject.buildDir}/${project.name}" }
+subprojects { module ->
+    // Compile the SQLite plugin against the same installed platform as the app.
+    if (module.name == 'sqflite_android') {
+        module.pluginManager.withPlugin('com.android.library') {
+            module.androidComponents.finalizeDsl { library ->
+                library.compileSdk = 37
+            }
+        }
+    }
+}
+subprojects { project.evaluationDependsOn(":app") }
+tasks.register("clean", Delete) { delete rootProject.buildDir }
