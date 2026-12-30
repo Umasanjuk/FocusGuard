@@ -58,6 +58,16 @@ void main() {
         expect(find.text("Today's overview"), findsOneWidget);
         expect(find.text('Consistency'), findsOneWidget);
         expect(find.text('Discipline'), findsOneWidget);
+        expect(find.text('Streak calendar'), findsOneWidget);
+        expect(find.text('Current Streak'), findsOneWidget);
+        expect(find.text('Total Days'), findsOneWidget);
+        expect(find.byTooltip('Previous month'), findsNothing);
+        final expand = find.byTooltip('Show full month');
+        await t.ensureVisible(expand);
+        await t.pumpAndSettle();
+        await t.tap(expand);
+        await t.pumpAndSettle();
+        expect(find.byTooltip('Previous month'), findsOneWidget);
         expect(
           find.text('Partial tracking — comparison paused'),
           findsOneWidget,
@@ -66,6 +76,8 @@ void main() {
         await t.pumpWidget(view(Insights(state)));
         await t.pumpAndSettle();
         expect(find.textContaining('Other Apps'), findsOneWidget);
+        expect(find.text('Streak calendar'), findsNothing);
+        expect(find.text('Achievements'), findsOneWidget);
         for (final label in ['Yesterday', 'Week', 'Month', 'Today']) {
           await t.tap(find.text(label).first);
           await t.pumpAndSettle();

@@ -1,4 +1,5 @@
 import '../wellbeing/overview.dart';
+import '../wellbeing/achievements.dart';
 import '../wellbeing/visual_analytics.dart';
 import '../study_mode/focus_page.dart';
 import '../study_mode/study_insights.dart';
@@ -260,6 +261,7 @@ class ProfilePage extends ConsumerWidget {
         commit(context, ref, (a) => a.setWellness(update));
     return Body([
       Heading('Private profile', p.fullName),
+      const GalleryLink(),
       ListTile(
         leading: const Icon(Icons.shield_outlined),
         title: const Text('Protection Health'),

@@ -19,6 +19,11 @@ import java.time.LocalTime
 
 /** Owns only the app overlay window. Android system controls remain available. */
 class LockOverlayManager(private val ctx: Context) {
+    companion object {
+        // Main-thread only. Do not retain the service or its window.
+        private var attached = java.lang.ref.WeakReference<ScrollView>(null)
+        fun hasOverlay() = attached.get()?.isAttachedToWindow == true
+    }
     private var iconPath: String? = null
     private val manager = requireNotNull(ctx.getSystemService(WindowManager::class.java))
     private var root: ScrollView? = null
@@ -276,6 +281,7 @@ class LockOverlayManager(private val ctx: Context) {
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.OPAQUE)
                 manager.addView(view, params)
                 root = view
+                attached = java.lang.ref.WeakReference(view)
                 shield(key[if(key.first()=="study") 2 else 0] as String,true)
             }
             rendered = key

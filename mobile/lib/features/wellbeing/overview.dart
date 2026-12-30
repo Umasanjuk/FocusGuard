@@ -1,4 +1,5 @@
 import 'progress_view.dart';
+import 'achievements.dart';
 import 'goal_editor.dart';
 import 'dart:async';
 import '../../shared/widgets/ui.dart';
@@ -79,75 +80,87 @@ class TodayOverview extends ConsumerWidget {
         .where((b) => b.gate != null && !['OPEN', 'PROTECTED'].contains(b.gate))
         .length;
     final progress = goal == null ? 0.0 : used / goal;
-    return Sheet([
-      Text("Today's overview", style: Theme.of(context).textTheme.titleLarge),
-      space,
-      CheckIn(r.progress, () => ref.invalidate(reports)),
-      StreakCards(r.progress),
-      space,
-      Text(motivation(r)),
-      if (r.progress.offer case final offer?) ...[
-        Text(
-          'Suggested goal · ${offer['suggested_minutes']} min based on a ${offer['baseline_minutes']} min median',
-        ),
-        Wrap(
-          children: [
-            for (final action in ['Accept', 'Modify', 'Keep current'])
-              TextButton(
-                onPressed: () => edit(context, ref, r, action),
-                child: Text(action),
-              ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Sheet([
+          Text(
+            "Today's overview",
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          space,
+          CheckIn(r.progress, () => ref.invalidate(reports)),
+          CelebrationQueue(r.progress),
+          space,
+          Text(motivation(r)),
+          if (r.progress.offer case final offer?) ...[
+            Text(
+              'Suggested goal · ${offer['suggested_minutes']} min based on a ${offer['baseline_minutes']} min median',
+            ),
+            Wrap(
+              children: [
+                for (final action in ['Accept', 'Modify', 'Keep current'])
+                  TextButton(
+                    onPressed: () => edit(context, ref, r, action),
+                    child: Text(action),
+                  ),
+              ],
+            ),
           ],
-        ),
-      ],
-      if (r.partial)
-        Text(
-          state.usage
-              ? 'Partial tracking · recorded time only'
-              : 'Usage Access unavailable · last recorded time',
-        ),
-      smallSpace,
-      UsageRing(
-        [progress],
-        reading(r.total),
-        'Total screen time ${reading(r.total)}${goal == null ? '' : ', ${(100 * progress).round()} percent of daily goal'}',
-        diameter: 132,
-      ),
-      smallSpace,
-      const Center(child: Text('Total screen time')),
-      const Text('FocusGuard, Home and system overlays are excluded.'),
-      if (used != r.total) Text('Counted toward goal · ${reading(used)}'),
-      if (goal != null) ...[
+          if (r.partial)
+            Text(
+              state.usage
+                  ? 'Partial tracking · recorded time only'
+                  : 'Usage Access unavailable · last recorded time',
+            ),
+          smallSpace,
+          UsageRing(
+            [progress],
+            reading(r.total),
+            'Total screen time ${reading(r.total)}${goal == null ? '' : ', ${(100 * progress).round()} percent of daily goal'}',
+            diameter: 132,
+          ),
+          smallSpace,
+          const Center(child: Text('Total screen time')),
+          const Text('FocusGuard, Home and system overlays are excluded.'),
+          if (used != r.total) Text('Counted toward goal · ${reading(used)}'),
+          if (goal != null) ...[
+            space,
+            Text('Daily goal · ${reading(goal)}'),
+            Text(
+              used > goal
+                  ? 'Over goal · ${reading(used - goal)}'
+                  : 'Remaining · ${reading(goal - used)}',
+            ),
+          ],
+          if (r.tomorrow != null)
+            Text('Tomorrow · ${reading(r.tomorrow! * 60000)}'),
+          TextButton(
+            onPressed: () => edit(context, ref, r),
+            child: Text(goal == null ? 'Set a daily goal' : 'Edit daily goal'),
+          ),
+        ]),
         space,
-        Text('Daily goal · ${reading(goal)}'),
-        Text(
-          used > goal
-              ? 'Over goal · ${reading(used - goal)}'
-              : 'Remaining · ${reading(goal - used)}',
-        ),
+        Heatmap(r.progress),
+        space,
+        Sheet([
+          Text(
+            'Most used · ${r.apps.isEmpty ? 'No use recorded' : '${r.apps.first.label} · ${reading(r.apps.first.ms)}'}',
+          ),
+          Text('Blocked now · $blocked selected apps'),
+          smallSpace,
+          Text(
+            delta == null
+                ? 'Comparison needs matching coverage yesterday.'
+                : delta == 0
+                ? 'Same as yesterday by ${r.through}'
+                : '${reading(delta.abs())} ${delta > 0 ? 'less' : 'more'} than yesterday by ${r.through}',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.primary,
+            ),
+          ),
+        ]),
       ],
-      if (r.tomorrow != null)
-        Text('Tomorrow · ${reading(r.tomorrow! * 60000)}'),
-      TextButton(
-        onPressed: () => edit(context, ref, r),
-        child: Text(goal == null ? 'Set a daily goal' : 'Edit daily goal'),
-      ),
-      const Divider(),
-      Text(
-        'Most used · ${r.apps.isEmpty ? 'No use recorded' : '${r.apps.first.label} · ${reading(r.apps.first.ms)}'}',
-      ),
-      Text('Blocked now · $blocked selected apps'),
-      smallSpace,
-      Text(
-        delta == null
-            ? 'Comparison needs matching coverage yesterday.'
-            : delta == 0
-            ? 'Same as yesterday by ${r.through}'
-            : '${reading(delta.abs())} ${delta > 0 ? 'less' : 'more'} than yesterday by ${r.through}',
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: Theme.of(context).colorScheme.primary,
-        ),
-      ),
-    ]);
+    );
   }
 }

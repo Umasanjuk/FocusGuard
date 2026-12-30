@@ -7,6 +7,26 @@ import 'package:focusguard/features/wellbeing/wellbeing_repository.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
+  test('new year does not reset streaks, miss preserves best and total', () {
+    final days = <String, int?>{};
+    for (final day in [
+      '2026-12-30',
+      '2026-12-31',
+      '2027-01-01',
+      '2027-01-02',
+    ]) {
+      days[day] = 1;
+      expect(Streak.rebuild(days, day).current, days.length);
+    }
+    days['2027-01-03'] = null;
+    expect(Streak.rebuild(days, '2027-01-03', discipline: true).current, 4);
+    days['2027-01-04'] = 0;
+    final result = Streak.rebuild(days, '2027-01-04', discipline: true);
+    expect(result.current, 0);
+    expect(result.best, 4);
+    expect(result.total, 4);
+  });
+
   test('only verified local completions of five minutes qualify', () async {
     final db = await fixture(), now = DateTime(2026, 12, 30, 10);
     final repo = WellbeingRepository(db);

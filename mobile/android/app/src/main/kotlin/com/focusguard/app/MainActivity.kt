@@ -97,6 +97,10 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "celebrationClear") {
+            return result.success(hasWindowFocus() && Device.unlocked(this) &&
+                !com.focusguard.app.overlay.LockOverlayManager.hasOverlay())
+        }
         if (call.method == "wellbeingParity") {
             host.wellbeing.request { host.wellbeing.parity { text -> host.ui.post { result.success(text) } } }
             return

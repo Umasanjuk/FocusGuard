@@ -1,0 +1,326 @@
+import 'dart:async';
+import '../../shared/widgets/ui.dart';
+import 'progress.dart';
+
+class MilestoneProgress extends StatelessWidget {
+  const MilestoneProgress(this.streak, {super.key});
+  final Streak streak;
+  @override
+  Widget build(BuildContext context) {
+    final next = milestones.keys.where((m) => m > streak.current).firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          next == null
+              ? 'Digital Legend · 365+ days'
+              : '${streak.current} / $next days · ${milestones[next]!.$1}',
+        ),
+        smallSpace,
+        LinearProgressIndicator(
+          value: next == null ? 1 : streak.current / next,
+          borderRadius: BorderRadius.circular(8),
+          minHeight: 5,
+        ),
+      ],
+    );
+  }
+}
+
+class Medal extends StatelessWidget {
+  const Medal(
+    this.gold,
+    this.days, {
+    this.earned = true,
+    this.size = 50,
+    super.key,
+  });
+  final bool gold, earned;
+  final int days;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final premium = days == 365;
+    final tint = gold ? const Color(0xffd7b56e) : const Color(0xff97bca7);
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: earned ? tint : scheme.surfaceContainerHighest,
+        border: Border.all(
+          width: premium ? 3 : 1,
+          color: earned
+              ? (premium ? const Color(0xffffe8ac) : tint)
+              : scheme.outlineVariant,
+        ),
+        gradient: earned && premium
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [const Color(0xfffff2cb), tint, tint],
+              )
+            : null,
+      ),
+      child: Icon(
+        !earned
+            ? Icons.lock_outline
+            : premium
+            ? Icons.workspace_premium
+            : gold
+            ? Icons.shield
+            : Icons.local_florist,
+        size: size * .54,
+        color: earned ? const Color(0xff24332c) : scheme.onSurfaceVariant,
+      ),
+    );
+  }
+}
+
+class GalleryLink extends ConsumerWidget {
+  const GalleryLink({this.progress, super.key});
+  final Progress? progress;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    leading: const Icon(Icons.workspace_premium_outlined),
+    title: const Text('Achievements'),
+    subtitle: progress == null ? null : Text('${progress!.xp} Wellbeing XP'),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: () async {
+      var data = progress;
+      if (data == null) {
+        final app = ref.read(api);
+        if (app is! AppDatabase) return;
+        try {
+          final db = await app.database;
+          data = await db.transaction((t) async {
+            final user = (await t.query(
+              'user_profile',
+              columns: ['id'],
+            )).single['id'];
+            return evaluate(t, user, DateTime.now());
+          });
+        } catch (_) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Achievements unavailable. Try again.'),
+              ),
+            );
+          }
+          return;
+        }
+      }
+      if (context.mounted) {
+        Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (_) => Gallery(data!)),
+        );
+      }
+    },
+  );
+}
+
+class Gallery extends StatelessWidget {
+  const Gallery(this.data, {super.key});
+  final Progress data;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Achievements')),
+    body: Body([
+      Sheet([
+        Text(
+          '${data.xp} Wellbeing XP',
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        Text('${data.awards.length} of 14 badges earned'),
+        const Text('Cosmetic only. Study XP and app limits stay separate.'),
+      ]),
+      for (final gold in [false, true]) ...[
+        space,
+        Sheet([
+          Text(
+            gold ? 'Discipline' : 'Consistency',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          smallSpace,
+          MilestoneProgress(gold ? data.goals : data.visits),
+          for (final entry in milestones.entries) ...[
+            const Divider(height: 28),
+            Builder(
+              builder: (_) {
+                final award = data.awards
+                    .where((a) => a.gold == gold && a.days == entry.key)
+                    .firstOrNull;
+                return Row(
+                  children: [
+                    Medal(gold, entry.key, earned: award != null),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            entry.value.$1,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          Text(
+                            '${entry.key} days · ${entry.value.$2 * (gold ? 2 : 1)} XP',
+                          ),
+                          Text(
+                            award == null ? 'Locked' : 'Earned ${award.date}',
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ]),
+      ],
+    ]),
+  );
+}
+
+class Celebration extends StatelessWidget {
+  const Celebration(this.award, {super.key});
+  final Award award;
+  @override
+  Widget build(BuildContext context) {
+    final badge = Medal(award.gold, award.days, size: 92);
+    return AlertDialog(
+      scrollable: true,
+      title: Text(award.title, textAlign: TextAlign.center),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (MediaQuery.disableAnimationsOf(context))
+            badge
+          else
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: .65, end: 1),
+              duration: const Duration(milliseconds: 450),
+              curve: Curves.easeOutBack,
+              builder: (_, scale, child) =>
+                  Transform.scale(scale: scale, child: child),
+              child: badge,
+            ),
+          space,
+          Text(
+            '${award.track} · ${award.days} days',
+            textAlign: TextAlign.center,
+          ),
+          smallSpace,
+          Text(
+            award.gold
+                ? 'You stayed within your goal on fully tracked days. Your steady choices add up.'
+                : 'You kept making time to check in or focus. Keep building that rhythm.',
+            textAlign: TextAlign.center,
+          ),
+          space,
+          Text(
+            '+${award.points} Wellbeing XP',
+            style: Theme.of(context).textTheme.titleMedium,
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Continue'),
+        ),
+      ],
+    );
+  }
+}
+
+// Only mounted on Today. SQLite remains the queue if the tab disappears,
+// the device locks, or the process exits before Continue.
+class CelebrationQueue extends ConsumerStatefulWidget {
+  const CelebrationQueue(this.progress, {super.key});
+  final Progress progress;
+  @override
+  ConsumerState<CelebrationQueue> createState() => _CelebrationQueueState();
+}
+
+class _CelebrationQueueState extends ConsumerState<CelebrationQueue>
+    with WidgetsBindingObserver {
+  Timer? delay;
+  bool showing = false;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    schedule();
+  }
+
+  @override
+  void didUpdateWidget(CelebrationQueue old) {
+    super.didUpdateWidget(old);
+    schedule();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    schedule();
+  }
+
+  @override
+  void dispose() {
+    delay?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void schedule() {
+    if (showing ||
+        delay?.isActive == true ||
+        !widget.progress.awards.any((a) => a.pending)) {
+      return;
+    }
+    delay = Timer(const Duration(seconds: 2), present);
+  }
+
+  bool get calm =>
+      mounted &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+      ModalRoute.of(context)?.isCurrent == true;
+  Future<void> present() async {
+    if (!calm || showing) return;
+    final app = ref.read(api);
+    if (app is! AppDatabase) return;
+    showing = true;
+    try {
+      final db = await app.database;
+      for (final a in widget.progress.awards.where((a) => a.pending)) {
+        if (!calm ||
+            !await readyToCelebrate(db, a, app.bridge.celebrationClear) ||
+            !mounted ||
+            !calm) {
+          continue;
+        }
+        final accepted = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => Celebration(a),
+        );
+        if (accepted != true) break;
+        await acknowledge(db, a, DateTime.now().millisecondsSinceEpoch);
+        if (!mounted) break;
+      }
+    } catch (e) {
+      debugPrint('Celebration deferred (${e.runtimeType})');
+    } finally {
+      showing = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}

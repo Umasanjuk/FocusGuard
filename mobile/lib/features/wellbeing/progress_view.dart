@@ -1,3 +1,4 @@
+import 'achievements.dart';
 import 'dart:async';
 import '../../shared/widgets/ui.dart';
 import 'wellbeing_repository.dart';
@@ -128,47 +129,6 @@ class _CheckInState extends ConsumerState<CheckIn> with WidgetsBindingObserver {
   );
 }
 
-class StreakCards extends StatelessWidget {
-  const StreakCards(this.progress, {super.key});
-  final Progress progress;
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final (title, icon, s) in [
-        ('Consistency', Icons.event_available, progress.visits),
-        ('Discipline', Icons.shield_outlined, progress.goals),
-      ])
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                Icon(icon),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      Text('${s.current} days · Best ${s.best}'),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      const Text(
-        'Consistency counts a check-in or verified focus. Discipline counts fully tracked days within an eligible goal after midnight.',
-      ),
-    ],
-  );
-}
-
 class Heatmap extends StatefulWidget {
   const Heatmap(this.progress, {super.key});
   final Progress progress;
@@ -177,11 +137,12 @@ class Heatmap extends StatefulWidget {
 }
 
 class _HeatmapState extends State<Heatmap> {
-  bool goals = false;
+  bool goals = false, expanded = false;
   DateTime month = DateTime.now();
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now(), first = DateTime(month.year, month.month);
+    final streak = goals ? widget.progress.goals : widget.progress.visits;
     final colors = Theme.of(context).colorScheme;
     final locale = MaterialLocalizations.of(context);
     Widget cell(DateTime day) {
@@ -275,7 +236,26 @@ class _HeatmapState extends State<Heatmap> {
     }
 
     return Sheet([
-      Text('Streak calendar', style: Theme.of(context).textTheme.titleLarge),
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Streak calendar',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+          IconButton(
+            tooltip: expanded ? 'Show recent week' : 'Show full month',
+            onPressed: () => setState(() {
+              expanded = !expanded;
+              month = now;
+            }),
+            icon: Icon(
+              expanded ? Icons.unfold_less : Icons.calendar_month_outlined,
+            ),
+          ),
+        ],
+      ),
       Wrap(
         spacing: 6,
         children: [
@@ -287,61 +267,117 @@ class _HeatmapState extends State<Heatmap> {
             ),
         ],
       ),
-      Row(
-        children: [
-          IconButton(
-            tooltip: 'Previous month',
-            onPressed: () =>
-                setState(() => month = DateTime(first.year, first.month - 1)),
-            icon: const Icon(Icons.chevron_left),
-          ),
-          Expanded(
-            child: Text(
-              locale.formatMonthYear(first),
-              textAlign: TextAlign.center,
+      if (!expanded)
+        Row(
+          children: [
+            for (int i = -6; i <= 0; i++)
+              Expanded(
+                child: SizedBox(
+                  height: 56,
+                  child: cell(DateTime(now.year, now.month, now.day + i)),
+                ),
+              ),
+          ],
+        )
+      else ...[
+        Row(
+          children: [
+            IconButton(
+              tooltip: 'Previous month',
+              onPressed: () =>
+                  setState(() => month = DateTime(first.year, first.month - 1)),
+              icon: const Icon(Icons.chevron_left),
             ),
-          ),
-          IconButton(
-            tooltip: 'Next month',
-            onPressed: first.month == now.month && first.year == now.year
-                ? null
-                : () => setState(
-                    () => month = DateTime(first.year, first.month + 1),
-                  ),
-            icon: const Icon(Icons.chevron_right),
-          ),
-        ],
-      ),
-      Table(
-        children: [
-          TableRow(
-            children: [
-              for (final day in ['M', 'T', 'W', 'T', 'F', 'S', 'S'])
-                Center(child: Text(day)),
-            ],
-          ),
-          for (
-            var offset = 2 - first.weekday;
-            offset <= DateTime(first.year, first.month + 1, 0).day;
-            offset += 7
-          )
+            Expanded(
+              child: Text(
+                locale.formatMonthYear(first),
+                textAlign: TextAlign.center,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Next month',
+              onPressed: first.month == now.month && first.year == now.year
+                  ? null
+                  : () => setState(
+                      () => month = DateTime(first.year, first.month + 1),
+                    ),
+              icon: const Icon(Icons.chevron_right),
+            ),
+          ],
+        ),
+        Table(
+          children: [
             TableRow(
               children: [
-                for (var i = offset; i < offset + 7; i++)
-                  SizedBox(
-                    height: 54,
-                    child:
-                        i < 1 ||
-                            DateTime(first.year, first.month, i).month !=
-                                first.month
-                        ? null
-                        : cell(DateTime(first.year, first.month, i)),
-                  ),
+                for (final day in ['M', 'T', 'W', 'T', 'F', 'S', 'S'])
+                  Center(child: Text(day)),
               ],
+            ),
+            for (
+              var offset = 2 - first.weekday;
+              offset <= DateTime(first.year, first.month + 1, 0).day;
+              offset += 7
+            )
+              TableRow(
+                children: [
+                  for (var i = offset; i < offset + 7; i++)
+                    SizedBox(
+                      height: 54,
+                      child:
+                          i < 1 ||
+                              DateTime(first.year, first.month, i).month !=
+                                  first.month
+                          ? null
+                          : cell(DateTime(first.year, first.month, i)),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ],
+      smallSpace,
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (label, count) in [
+            ('Current Streak', streak.current),
+            ('Best Streak', streak.best),
+            ('Total Days', streak.total),
+          ])
+            Expanded(
+              child: Column(
+                children: [
+                  FittedBox(
+                    child: Text(
+                      '$count',
+                      style: Theme.of(context).textTheme.headlineSmall,
+                    ),
+                  ),
+                  Text(
+                    label,
+                    style: Theme.of(context).textTheme.labelMedium,
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
             ),
         ],
       ),
-      const Text('✓ Achieved   × Missed   − Partial or unknown   □ Today'),
-    ]);
+      space,
+      MilestoneProgress(streak),
+      smallSpace,
+      const Text(
+        'Streaks cross months and years. Total Days counts qualifying days in retained history.',
+      ),
+      if (expanded) ...[
+        const Text('✓ Achieved   × Missed   − Partial or unknown   □ Today'),
+        Text(
+          goals
+              ? 'Fully tracked days within your eligible goal count after midnight. Partial days pause your streak.'
+              : 'Check in or complete five minutes of verified focus.',
+        ),
+      ],
+      GalleryLink(progress: widget.progress),
+    ], padding: 14);
   }
 }

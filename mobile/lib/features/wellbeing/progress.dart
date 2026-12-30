@@ -56,34 +56,162 @@ int? discipline(RecordMap d, int now, int? baseline) {
       : 0;
 }
 
+const milestones = <int, (String, int)>{
+  3: ('Getting Started', 5),
+  7: ('Consistency Builder', 10),
+  15: ('Focus Explorer', 20),
+  30: ('Focus Master', 40),
+  50: ('Digital Warrior', 60),
+  100: ('Discipline Champion', 100),
+  365: ('Digital Legend', 365),
+};
+
 class Streak {
   final int current, best;
+  // Cumulative effort within the retained wellbeing_days window (730 days).
+  final int total;
   final String? last;
-  const Streak([this.current = 0, this.best = 0, this.last]);
-  static Streak rebuild(Map<String, int?> history, String through) {
-    var current = 0, best = 0;
+  final Map<int, String> crossings;
+  const Streak([
+    this.current = 0,
+    this.best = 0,
+    this.last,
+    this.total = 0,
+    this.crossings = const {},
+  ]);
+  static Streak rebuild(
+    Map<String, int?> history,
+    String through, {
+    bool discipline = false,
+    RecordMap? previous,
+  }) {
+    final dates = history.keys.where((d) => d.compareTo(through) <= 0).toList()
+      ..sort();
+    final crossings = <int, String>{};
+    int current = 0, total = 0, best = previous?['longest_days'] as int? ?? 0;
     String? last;
-    for (final day in history.keys.toList()..sort()) {
-      if (day.compareTo(through) > 0) break;
-      if (history[day] != 1) continue;
-      final date = DateTime.parse(day);
-      current = last == dateKey(DateTime(date.year, date.month, date.day - 1))
-          ? current + 1
-          : 1;
+    String yesterday(String day) {
+      final d = DateTime.parse(day);
+      return dateKey(DateTime(d.year, d.month, d.day - 1));
+    }
+
+    // Carry the portion of an uninterrupted run older than the retention window.
+    // Only retained evidence can create a badge. Never mint XP from a cached best.
+    final priorThrough = previous?['evaluated_through'] as String?;
+    final priorCurrent = previous?['current_days'] as int? ?? 0;
+    if (priorCurrent > 0 &&
+        priorThrough != null &&
+        dates.isNotEmpty &&
+        DateTime.parse(
+              '${through}T00:00:00Z',
+            ).difference(DateTime.parse('${dates.first}T00:00:00Z')).inDays >=
+            729 &&
+        dates.contains(priorThrough)) {
+      final retained = dates
+          .where((d) => d.compareTo(priorThrough) <= 0)
+          .toList();
+      if (retained.every(
+        (d) => history[d] == 1 || (discipline && history[d] == null),
+      )) {
+        current = max(
+          0,
+          priorCurrent - retained.where((d) => history[d] == 1).length,
+        );
+        last = yesterday(dates.first);
+      }
+    }
+    var verifiedRun = 0;
+    for (final day in dates) {
+      final value = history[day];
+      if (value == null && discipline) continue;
+      if (value != 1) {
+        current = 0;
+        verifiedRun = 0;
+        continue;
+      }
+      if (!discipline && last != yesterday(day)) {
+        current = 0;
+        verifiedRun = 0;
+      }
+      verifiedRun++;
+      current++;
+      total++;
       last = day;
       best = max(best, current);
+      if (milestones.containsKey(current) && verifiedRun >= current) {
+        crossings.putIfAbsent(current, () => day);
+      }
     }
-    return Streak(last == through ? current : 0, best, last);
+    if (!discipline && last != through) current = 0;
+    return Streak(current, best, last, total, crossings);
   }
+}
+
+class Award {
+  const Award(
+    this.user,
+    this.kind,
+    this.days,
+    this.points,
+    this.date,
+    this.pending,
+  );
+  final String user, kind, date;
+  final int days, points;
+  final bool pending;
+  bool get gold => kind == 'DISCIPLINE';
+  String get title => milestones[days]!.$1;
+  String get track => gold ? 'Discipline' : 'Consistency';
+}
+
+Future<List<Award>> readAwards(DatabaseExecutor db, Object? user) async => [
+  for (final row in await db.query(
+    'wellbeing_rewards',
+    where: 'user_id=?',
+    whereArgs: [user],
+    orderBy: 'awarded_at_ms,earned_date,milestone,kind',
+  ))
+    Award(
+      row['user_id'] as String,
+      row['kind'] as String,
+      row['milestone'] as int,
+      row['points'] as int,
+      row['earned_date'] as String,
+      row['celebrated_at_ms'] == null,
+    ),
+];
+
+Future<bool> acknowledge(Database db, Award a, int when) async =>
+    await db.rawUpdate(
+      '''UPDATE wellbeing_rewards SET celebrated_at_ms=max(?,awarded_at_ms)
+ WHERE user_id=? AND kind=? AND milestone=? AND celebrated_at_ms IS NULL''',
+      [when, a.user, a.kind, a.days],
+    ) ==
+    1;
+
+Future<bool> readyToCelebrate(
+  Database db,
+  Award a,
+  Future<bool> Function() clear,
+) async {
+  final rows = await db.rawQuery(
+    '''SELECT 1 FROM wellbeing_rewards WHERE user_id=? AND kind=? AND milestone=?
+ AND celebrated_at_ms IS NULL AND NOT EXISTS(SELECT 1 FROM study_sessions WHERE status IN ('RUNNING','WARNING'))''',
+    [a.user, a.kind, a.days],
+  );
+  return rows.isNotEmpty && await clear();
 }
 
 class Progress {
   final Streak visits, goals;
+  final List<Award> awards;
+  int get xp => awards.fold(0, (sum, a) => sum + a.points);
   final Map<String, RecordMap> days;
   final RecordMap prefs;
   final RecordMap? offer;
   final Set<String> exclusions;
   const Progress({
+    this.awards = const [],
     this.visits = const Streak(),
     this.goals = const Streak(),
     this.days = const {},
@@ -211,9 +339,20 @@ Future<Progress> evaluate(
     }
   }
   Future<Streak> rebuild(String kind, String through) async {
-    final streak = Streak.rebuild({
-      for (final e in history.entries) e.key: e.value['${kind}_result'] as int?,
-    }, through);
+    final old = (await t.query(
+      'wellbeing_streaks',
+      where: 'user_id=? AND kind=?',
+      whereArgs: [user, kind.toUpperCase()],
+    )).firstOrNull;
+    final streak = Streak.rebuild(
+      {
+        for (final e in history.entries)
+          e.key: e.value['${kind}_result'] as int?,
+      },
+      through,
+      discipline: kind == 'discipline',
+      previous: old,
+    );
     await t.insert('wellbeing_streaks', {
       'user_id': user,
       'kind': kind.toUpperCase(),
@@ -222,6 +361,29 @@ Future<Progress> evaluate(
       'last_qualified_date': streak.last,
       'evaluated_through': through,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
+    // Same transaction as day finalization and summary update. Only the
+    // unique milestone key can conflict after a rebuild.
+    for (final hit in streak.crossings.entries) {
+      final points = milestones[hit.key]!.$2 * (kind == 'discipline' ? 2 : 1);
+      await t.rawInsert(
+        '''INSERT INTO wellbeing_rewards
+      (id,user_id,kind,milestone,earned_date,points,awarded_at_ms)
+      SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM wellbeing_rewards
+        WHERE user_id=? AND kind=? AND milestone=?)''',
+        [
+          const Uuid().v4(),
+          user,
+          kind.toUpperCase(),
+          hit.key,
+          hit.value,
+          points,
+          ms,
+          user,
+          kind.toUpperCase(),
+          hit.key,
+        ],
+      );
+    }
     return streak;
   }
 
@@ -287,6 +449,7 @@ Future<Progress> evaluate(
     whereArgs: [user],
   )).firstOrNull;
   return Progress(
+    awards: await readAwards(t, user),
     visits: visits,
     goals: goals,
     days: history,

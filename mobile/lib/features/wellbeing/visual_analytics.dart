@@ -1,6 +1,7 @@
 import '../../shared/widgets/ui.dart';
 import 'overview.dart';
 import 'progress_view.dart';
+import 'achievements.dart';
 import 'charts.dart';
 import 'wellbeing_repository.dart';
 
@@ -44,7 +45,7 @@ class _VisualState extends ConsumerState<VisualAnalytics> {
           )
         else
           ReportView(report, period, key: ValueKey(period)),
-        if (report != null) ...[space, Heatmap(report.progress)],
+        if (report != null) GalleryLink(progress: report.progress),
         if (widget.budgets.isNotEmpty) ...[
           space,
           Sheet([
