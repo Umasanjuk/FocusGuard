@@ -18,7 +18,7 @@ class UsageEventSource(private val ctx: Context) {
     )
 
     @Suppress("DEPRECATION")
-    fun read(start: Long, end: Long, includeDialogs: Boolean = false): MutableList<Transition> {
+    fun read(start: Long, end: Long, includeDialogs: Boolean = false, diagnostic: Boolean = false): MutableList<Transition> {
         val stream = if (Build.VERSION.SDK_INT >= 35) {
             manager.queryEvents(UsageEventsQuery.Builder(start,end)
                 .setEventTypes(*kinds.keys.toIntArray()).build())
@@ -32,7 +32,9 @@ class UsageEventSource(private val ctx: Context) {
             val pkg = event.packageName.orEmpty()
             if (kind == Kind.RESUME || kind == Kind.PAUSE || kind == Kind.STOP) {
                 val dialog = includeDialogs && pkg.endsWith(".permissioncontroller")
-                if (pkg.isEmpty() || (!dialog && Tracking.transient(pkg,keyboard))) continue
+                if(pkg.isBlank()) {
+                    if(!includeDialogs) continue
+                } else if(!diagnostic && !dialog && Tracking.transient(pkg,keyboard)) continue
             }
             results.add(Transition(event.timeStamp,kind,pkg,event.className.orEmpty()))
         }

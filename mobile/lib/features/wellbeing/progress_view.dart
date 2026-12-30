@@ -194,7 +194,7 @@ class _HeatmapState extends State<Heatmap> {
           : result == 0
           ? 'Missed'
           : today
-          ? 'Today'
+          ? 'In progress'
           : row == null
           ? 'Unknown'
           : 'Partial or ineligible';
@@ -243,20 +243,31 @@ class _HeatmapState extends State<Heatmap> {
                   : null,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(
-              result == 1
-                  ? Icons.check_circle
-                  : result == 0
-                  ? Icons.close
-                  : today
-                  ? Icons.today
-                  : Icons.remove_circle_outline,
-              color: result == 1
-                  ? colors.primary
-                  : result == 0
-                  ? colors.tertiary
-                  : colors.outline,
-              size: 19,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                FittedBox(
+                  child: Text(
+                    '${day.day}',
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                ),
+                Icon(
+                  result == 1
+                      ? Icons.check_circle
+                      : result == 0
+                      ? Icons.close
+                      : today
+                      ? Icons.today
+                      : Icons.remove_circle_outline,
+                  color: result == 1
+                      ? colors.primary
+                      : result == 0
+                      ? colors.tertiary
+                      : colors.outline,
+                  size: 16,
+                ),
+              ],
             ),
           ),
         ),
@@ -318,7 +329,7 @@ class _HeatmapState extends State<Heatmap> {
               children: [
                 for (var i = offset; i < offset + 7; i++)
                   SizedBox(
-                    height: 42,
+                    height: 54,
                     child:
                         i < 1 ||
                             DateTime(first.year, first.month, i).month !=

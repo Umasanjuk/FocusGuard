@@ -56,6 +56,12 @@ void main() {
         await t.pumpWidget(view(Dashboard(state, () {})));
         await t.pumpAndSettle();
         expect(find.text("Today's overview"), findsOneWidget);
+        expect(find.text('Consistency'), findsOneWidget);
+        expect(find.text('Discipline'), findsOneWidget);
+        expect(
+          find.text('Partial tracking — comparison paused'),
+          findsOneWidget,
+        );
         expect(t.takeException(), isNull);
         await t.pumpWidget(view(Insights(state)));
         await t.pumpAndSettle();

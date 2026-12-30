@@ -74,7 +74,8 @@ object WellbeingTimeline {
         val boundaries=history.filter { it.kind in setOf(Kind.OFF,Kind.LOCK,Kind.SHUTDOWN,Kind.BOOT) && it.time>=start }
             .map { Observation(it.time,"",off=true) }
         for (hint in (hints+boundaries).sortedBy { it.at }) {
-            if (hint.shield == null && !hint.off) continue
+            if (hint.shield == null && !hint.off &&
+                (shield.isEmpty() || hint.pkg==shield || hint.pkg.isBlank() || hint.at<start)) continue
             val at = hint.at.coerceIn(start,end)
             if (shield.isNotEmpty() && at>since) masks.add(Slice(shield,since,at,"SHIELD"))
             shield = if (hint.shield == true) hint.pkg else ""

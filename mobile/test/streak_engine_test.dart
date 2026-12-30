@@ -7,6 +7,57 @@ import 'package:focusguard/features/wellbeing/wellbeing_repository.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
+  test('only verified local completions of five minutes qualify', () async {
+    final db = await fixture(), now = DateTime(2026, 12, 30, 10);
+    final repo = WellbeingRepository(db);
+    final user = (await db.query('user_profile')).single['id'];
+    final start = DateTime(2026, 12, 30).millisecondsSinceEpoch;
+    await db.insert('wellbeing_days', {
+      'user_id': user,
+      'usage_date': '2026-12-30',
+      'timezone': 'local',
+      'day_start_ms': start,
+      'day_end_ms': start + 86400000,
+      'coverage': 'PARTIAL',
+    });
+    for (final (id, status, integrity, ms) in [
+      ('a', 'ABANDONED', 'MONOTONIC', 300000),
+      ('b', 'COMPLETED', 'UNVERIFIED', 300000),
+      ('c', 'COMPLETED', 'MONOTONIC', 299999),
+      ('d', 'COMPLETED', 'MONOTONIC', 300000),
+    ]) {
+      await db.insert('study_sessions', {
+        'id': id,
+        'user_id': user,
+        'status': status,
+        'subject_tag': 'Math',
+        'preset': 'exam',
+        'mode_id': 'ice',
+        'seed': 0,
+        'focus_minutes': 5,
+        'cycles': 1,
+        'break_minutes': 0,
+        'recall_count': 0,
+        'started_at_utc_ms': start,
+        'ended_at_utc_ms': start + ms,
+        'timing_integrity': integrity,
+      });
+      await db.insert('study_session_runtime', {
+        'session_id': id,
+        'boot_count': 1,
+        'last_elapsed_ms': ms,
+        'last_utc_ms': start + ms,
+        'elapsed_ms': ms,
+        'committed_focus_ms': ms,
+        'phase_end_utc_ms': start + ms,
+      });
+      expect(
+        (await repo.load(Period.today, now)).progress.visits.current,
+        id == 'd' ? 1 : 0,
+      );
+    }
+  });
+
   test('calendar adjacency across a year and missing day', () {
     final s = Streak.rebuild({
       '2026-12-31': 1,

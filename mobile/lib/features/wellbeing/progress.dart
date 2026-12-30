@@ -185,13 +185,17 @@ Future<Progress> evaluate(
         : past
         ? 0
         : null;
-    final goal = past
-        ? discipline(row, ms, medianMinutes(recent.reversed))
-        : null;
+    final goal = !past || !validDay(row)
+        ? null
+        : row['finalized_at_ms'] != null
+        ? row['discipline_result'] as int?
+        : discipline(row, ms, medianMinutes(recent.reversed));
     final changes = {
       'consistency_result': visit,
       'discipline_result': goal,
-      'finalized_at_ms': past ? (row['finalized_at_ms'] as int? ?? ms) : null,
+      'finalized_at_ms':
+          row['finalized_at_ms'] ??
+          (past && row['coverage'] != 'OPEN' ? ms : null),
     };
     if (changes.keys.any((key) => row[key] != changes[key])) {
       await t.update(

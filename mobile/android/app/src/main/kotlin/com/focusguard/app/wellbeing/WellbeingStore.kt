@@ -236,6 +236,13 @@ BLOCKED ${measure(blocked)}""" to protected
         if(n.active.isNotEmpty()) exec("""UPDATE wellbeing_tracking_state SET active_session_id=(
             SELECT session_id FROM wellbeing_sessions WHERE user_id=? AND package_name=? AND end_ms=?
             ORDER BY start_ms DESC LIMIT 1) WHERE singleton=1""",n.user,n.active,n.wall)
+        // Completed focus can qualify even if Today has not yet been opened.
+        exec("""UPDATE wellbeing_days SET qualified_focus_ms=(SELECT max(r.committed_focus_ms)
+            FROM study_sessions s JOIN study_session_runtime r ON s.id=r.session_id
+            WHERE s.user_id=? AND s.status='COMPLETED' AND s.timing_integrity='MONOTONIC'
+            AND r.committed_focus_ms>=300000 AND s.ended_at_utc_ms>=day_start_ms AND s.ended_at_utc_ms<day_end_ms
+            AND s.ended_at_utc_ms<=?) WHERE usage_date=? AND user_id=? AND qualified_focus_ms IS NULL""",
+            n.user,n.wall,today.toString(),n.user)
         price(n.user)
         if(b.prior.wall==0L || time(b.prior.wall,zone).toLocalDate()!=today) {
             val cut=WellbeingCoverage.cutoff(n.wall,zone)

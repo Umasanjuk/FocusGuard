@@ -21,7 +21,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byIcon(Icons.today));
       await t.pumpAndSettle();
-      expect(find.textContaining('Today · Today'), findsOneWidget);
+      expect(find.textContaining('Today · In progress'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
   }

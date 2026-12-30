@@ -63,7 +63,8 @@ class _GoalEditorState extends State<GoalEditor> {
         setState(() {
           saving = false;
           error = 'Unable to save. Refresh and try again.';
-        });}
+        });
+      }
     }
   }
 
@@ -93,7 +94,29 @@ class _GoalEditorState extends State<GoalEditor> {
               children: [
                 for (final app in apps)
                   CheckboxListTile(
-                    title: Text(app),
+                    title: Text(
+                      const {
+                            'com.android.dialer': 'Phone',
+                            'com.google.android.dialer': 'Phone by Google',
+                            'com.android.incallui': 'Call screen',
+                            'com.android.contacts': 'Contacts',
+                            'com.android.mms': 'Messages',
+                            'com.google.android.apps.messaging':
+                                'Google Messages',
+                            'com.google.android.apps.maps': 'Maps',
+                            'com.google.android.apps.docs.editors.docs':
+                                'Google Docs',
+                            'com.google.android.apps.classroom': 'Classroom',
+                            'com.microsoft.office.onenote': 'OneNote',
+                            'org.kiwix.kiwixmobile': 'Kiwix',
+                            'org.wikipedia': 'Wikipedia',
+                            'com.ichi2.anki': 'AnkiDroid',
+                            'com.duolingo': 'Duolingo',
+                            'com.google.android.apps.books': 'Play Books',
+                            'org.khanacademy.android': 'Khan Academy',
+                          }[app] ??
+                          app,
+                    ),
                     value: excluded.contains(app),
                     onChanged: (v) => setState(() {
                       if (v == true) {
@@ -150,7 +173,8 @@ class _GoalEditorState extends State<GoalEditor> {
                       } else {
                         end = m;
                       }
-                    });}
+                    });
+                  }
                 },
                 child: Text(
                   'Quiet hours ${isStart ? "from" : "until"} ${clock(isStart ? start : end)}',
