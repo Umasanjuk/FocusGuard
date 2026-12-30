@@ -44,7 +44,7 @@ def inspect_upload(data: bytes, mime: str) -> bytes | ImageNote:
     return ImageNote(data, mime, w, h)
 
 
-def extract_pdf(data: bytes) -> str:
+def extract_pdf(data: bytes, native: bool = False) -> str | bytes:
     # PyMuPDF calls must never run concurrently in the same process.
     try:
         with _pdf_lock, fitz.open(stream=data, filetype="pdf") as pdf:
@@ -52,6 +52,8 @@ def extract_pdf(data: bytes) -> str:
                 raise Unreadable("PDF is damaged or password protected.")
             if len(pdf) > 100:
                 raise Unreadable("Split the PDF into documents of up to 100 pages.")
+            if native:
+                return data
             pages = []
             length = 0
             for page in pdf:
@@ -93,7 +95,9 @@ async def process(
     reason = "Quiz generation failed. Please try again."
     try:
         note = (
-            await to_thread.run_sync(extract_pdf, source) if isinstance(source, bytes) else source
+            await to_thread.run_sync(extract_pdf, source, provider.native_pdf)
+            if isinstance(source, bytes)
+            else source
         )
         async with asyncio.timeout(60):
             raw = await provider.generate(note)

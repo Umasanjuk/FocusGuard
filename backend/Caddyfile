@@ -1,0 +1,38 @@
+{
+    servers {
+        timeouts {
+            read_header 10s
+            read_body 90s
+            idle 2m
+        }
+    }
+}
+
+{$API_DOMAIN} {
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        -Server
+    }
+
+    @blocked path /api/v1/docs* /api/v1/redoc* /api/v1/openapi.json
+    respond @blocked 404
+
+    handle /api/v1/auth/* {
+        request_body {
+            max_size 16384
+        }
+        reverse_proxy api:8000
+    }
+    handle /api/v1/* {
+        # 10 MiB file plus 64 KiB of multipart framing.
+        request_body {
+            max_size 10551296
+        }
+        reverse_proxy api:8000
+    }
+    respond 404
+}

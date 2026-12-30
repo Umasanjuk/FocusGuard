@@ -1,4 +1,4 @@
-from .base import Base
+from .base import Base, QuotaBucket
 from .limits import AppLimit, FocusSchedule, ScheduleApp
 from .questions import Question, StudyDocument
 from .study import StudySession
@@ -8,6 +8,7 @@ from .user import RefreshToken, UserProfile
 
 __all__ = [
     "Base",
+    "QuotaBucket",
     "SyncIdentity",
     "StudySession",
     "AppLimit",

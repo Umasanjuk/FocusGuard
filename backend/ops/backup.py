@@ -45,7 +45,7 @@ def verify(archive):
             "FROM alembic_version",
             stdout=subprocess.PIPE,
         )
-        if result.stdout.strip().split(b"|")[:2] != [b"0007", b"600"]:
+        if result.stdout.strip().split(b"|")[:2] != [b"0008", b"600"]:
             raise RuntimeError("Unexpected schema or question count")
     finally:
         db("dropdb", scratch)
@@ -53,8 +53,14 @@ def verify(archive):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verify", type=Path, help="Check an existing trusted 0007 archive")
-    archive = parser.parse_args().verify
+    parser.add_argument("--verify", type=Path, help="Check an existing trusted 0008 archive")
+    parser.add_argument(
+        "--retain-days", type=int, help="Prune older generated dumps after successful verification"
+    )
+    args = parser.parse_args()
+    if args.retain_days is not None and (args.retain_days < 1 or args.verify):
+        parser.error("Retention requires a new backup and at least one day")
+    archive = args.verify
     if archive is None:
         directory = ROOT / ".local" / "backups"
         directory.mkdir(parents=True, exist_ok=True)
@@ -65,6 +71,16 @@ def main():
         temp.rename(archive)
     verify(archive)
     print("Restore verified", archive)
+    if args.retain_days:
+        cutoff = datetime.now(UTC).timestamp() - args.retain_days * 86400
+        for old in archive.parent.glob("focusguard-????????T????????????Z.dump"):
+            if (
+                old != archive
+                and not old.is_symlink()
+                and old.is_file()
+                and old.stat().st_mtime < cutoff
+            ):
+                old.unlink()
 
 
 if __name__ == "__main__":

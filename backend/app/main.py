@@ -1,6 +1,7 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -15,6 +16,7 @@ from app.schemas.auth import ImmutableProfileError
 from app.schemas.sync import SyncConflict, SyncForbidden
 from app.services.auth_service import InvalidCredentials, InvalidZone, RegistrationConflict
 from app.services.quiz_provider import provider_for
+from app.services.quotas import UploadSlots, maintain, sweep, throttle
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -22,12 +24,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        app.state.config = config
         app.state.quiz_provider = provider_for(config)
         app.state.security = Security(config)
         engine = build_engine(config)
         app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
         try:
-            yield
+            with suppress(SQLAlchemyError, OSError, TimeoutError):
+                await sweep(app.state.sessions)
+            task = asyncio.create_task(maintain(app.state.sessions))
+            try:
+                yield
+            finally:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
         finally:
             await engine.dispose()
 
@@ -40,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/api/v1/openapi.json",
         swagger_ui_oauth2_redirect_url=None,
     )
+    app.add_middleware(UploadSlots)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.cors_origins,
@@ -53,6 +65,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def protect_private_responses(request: Request, call_next) -> Response:
+        path = request.url.path.rstrip("/")
+        if request.method == "POST" and (
+            path.startswith("/api/v1/auth/") or path == "/api/v1/study-notes/upload"
+        ):
+            try:
+                await throttle(request, "auth" if "/auth/" in path else "upload")
+            except HTTPException as exc:
+                return JSONResponse(
+                    {"detail": exc.detail},
+                    status_code=exc.status_code,
+                    headers={**(exc.headers or {}), "Cache-Control": "no-store"},
+                )
+            except (SQLAlchemyError, OSError, TimeoutError):
+                return JSONResponse(
+                    {"detail": "Database unavailable"},
+                    status_code=503,
+                    headers={"Cache-Control": "no-store"},
+                )
         response = await call_next(request)
         if request.url.path.startswith(
             (

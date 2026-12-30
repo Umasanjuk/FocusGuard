@@ -1,4 +1,4 @@
-# FocusGuard backend · Step 3.3A
+# FocusGuard backend · Step 3.3B
 
 Run commands in `focus-guard-monorepo/backend`. The API and its Alembic revisions are self-contained. The API provides readiness, registration, login, refresh rotation, authenticated profile access, offline delta sync and private study quizzes.
 
@@ -123,16 +123,16 @@ Revision 0003 adds a durable UUID registry, per-account cursors, rule tombstones
 
 ## Private study quizzes
 
-Keep `MOCK_LLM=true` for offline use. PDFs produce deterministic passage completion questions. Images produce a dimensions question using decoded metadata. Offline mode does no OCR. For live generation, configure `MOCK_LLM=false`, `LLM_API_KEY`, `LLM_MODEL` and an HTTPS `LLM_ENDPOINT` supporting Chat Completions JSON mode and vision. Restart the API. Live mode sends extracted PDF text or the complete original image (including embedded metadata) to the configured provider. Review consent and provider retention before enabling it.
+Keep `MOCK_LLM=true` for offline use. PDFs produce deterministic passage completion questions. Images produce a dimensions question using decoded metadata. Offline mode does no OCR. Live mode uses Gemini with native PDFs and images. See the [3.3B operator guide](ops/VPS.md) for eligibility restrictions, cost controls, and deployment instructions.
 
 Use the same bearer access token as sync.
 
 - POST `/api/v1/study-notes/upload` accepts one multipart field named `file`. Send PDF, PNG, JPEG or WebP with the matching MIME type. The file limit is 10 MiB plus a separate 64 KiB allowance for multipart framing. Images must be single-frame and at most 16 megapixels. Invalid media types return 415, malformed files return 422 and oversized uploads return 413.
 - A 202 response includes `document_id` and `PROCESSING`. Poll GET `/api/v1/study-notes/{document_id}` for `READY` or `FAILED`. GET `/api/v1/study-notes?limit=25&offset=0` lists newest first (maximum 100). Both return document metadata, a question count, up to three preview questions and a failure reason on failure. Foreign and unknown IDs return 404.
-- The worker opens PDFs after acceptance. Damaged, password protected, textless or oversized documents fail with a reason. Split long PDFs at 100 pages or 32,000 extracted characters. A malformed quiz fails as a unit. A single database transaction publishes the questions and ready status.
+- The worker opens PDFs after acceptance. Damaged, password protected or oversized documents fail with a reason. Split long PDFs at 100 pages or 32,000 extracted characters. A malformed quiz fails as a unit. A single database transaction publishes the questions and ready status.
 - GET `/api/v1/sync/pull` includes the owner's generated questions in `question_bank` using the existing cursor. Bundled questions remain on device. Study questions are read-only in sync. Migration 0005 permits the owner's private questions to earn credits under the same difficulty, time, cooldown and life rules as built-ins.
 
-The API closes temporary upload files after reading them. BackgroundTasks holds input in process memory. A worker crash can leave a PROCESSING row and requires re-upload. Use durable queued storage before relying on automatic retries across restarts. Migration 0004 refuses downgrade while study documents exist to protect private data.
+The API closes temporary upload files after reading them. BackgroundTasks holds input in process memory. Stale PROCESSING rows become retryable failures after ten minutes and require re-upload. Migration 0004 refuses downgrade while study documents exist to protect private data.
 
 ## Companion endpoints in revision 0005
 
@@ -166,7 +166,7 @@ docker compose exec -T api python -c "from app.core.config import Settings; asse
 Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
 ~~~
 
-Expect 0007 (head), status ok and database ready. Never paste expanded Compose output into a ticket. The API service migrates before startup. The database has no published port.
+Expect 0008 (head), status ok and database ready. Never paste expanded Compose output into a ticket. The API service migrates before startup. The database has no published port.
 
 Install Tailscale on the PC and Vivo, sign in to the same private tailnet, enable HTTPS certificates and restrict tailnet access to the test devices. Check for an existing Serve handler before using port 443. Use a non-sensitive PC DNS name since certificate names can appear in public transparency logs. Use [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) only. Do not enable Funnel.
 
@@ -198,13 +198,4 @@ $archive = Get-ChildItem .local/backups/*.dump | Sort-Object LastWriteTime -Desc
 python ops/backup.py --verify $archive.FullName
 ~~~
 
-The helper runs pg_dump -Fc, streams binary data without PowerShell redirection, restores with pg_restore --exit-on-error --no-owner --no-acl into a unique scratch database, checks revision 0007, 600 built-ins and study table readability, then drops only its own scratch database. Only verify trusted archives. Treat .partial files and failed checks as unusable. Encrypt the backup directory and off-host copies, enforce retention, and escrow encryption keys separately. For recovery restore to a fresh isolated database first, verify counts and account decryption with the original keys, then switch traffic after approval. Never restore over the active volume.
-
-## 3.3B release gates
-
-- Keep live generation off until disclosure, consent, provider retention and egress controls are reviewed. For MOCK_LLM=false inject LLM_API_KEY from a secret manager, set LLM_ENDPOINT to an approved HTTPS chat-completions URL without credentials or query secrets and LLM_MODEL to a tested vision model supporting JSON output. Check synthetic PDF and image requests, invalid JSON, timeout, 401 and 429. Surface safe FAILED messages only. Redact headers, provider bodies, tokens and uploads from proxies and logs.
-- Enforce 10 MiB per file plus 64 KiB multipart overhead. Current caps are 100 PDF pages, 32,000 extracted characters and a single 16-megapixel image. Budget for base64 expansion. Provider timeout is 45 seconds with a 60-second generation deadline. Before release configure per-user and IP upload quotas, concurrent job limits, request timeouts and spending alerts. Return 429 with Retry-After. These rate controls and durable recovery for interrupted background jobs are pending.
-- Terminate HTTPS at a trusted proxy, restrict forwarded headers and database ingress, enable certificate renewal and use explicit browser origins only. Native clients need no CORS allowlist. Protect auth endpoints with rate limits. Pin tested container images and deploy migrations once with a separate privileged role.
-- Rotate JWT keys with coordinated expiry or planned reauthentication and refresh-token revocation. For contact key rotation, retain old keys, re-encrypt and verify each row before retirement. Recompute normalized email HMAC indexes with collision checks during a controlled write freeze. Never replace these keys in place without data migration. Rotate PostgreSQL credentials in PostgreSQL and the secret store together.
-- Before rollout record image digests and a verified backup. Test pagination with large accounts, especially older clients which only process one page per sync and may not handle cross-page dependencies. Updated Flutter buffers a full delta in memory before applying it atomically. Measure memory before high-volume rollout.
-- For rollback pause writes, take a fresh backup, stop the API and use the 0007 image to run docker compose run --rm --no-deps api alembic downgrade 0006 before restoring the prior 0006 API image. This reinstates final tombstones without undoing already accepted restorations. Do not restart the newer image after downgrade. Check readiness, sign-in, sync and history before reopening traffic.
+The helper runs pg_dump -Fc, streams binary data without PowerShell redirection, restores with pg_restore --exit-on-error --no-owner --no-acl into a unique scratch database, checks revision 0008, 600 built-ins and study table readability, then drops only its own scratch database. Only verify trusted archives. Treat .partial files and failed checks as unusable. Encrypt the backup directory and off-host copies, enforce retention, and escrow encryption keys separately. For recovery restore to a fresh isolated database first, verify counts and account decryption with the original keys, then switch traffic after approval. Never restore over the active volume.

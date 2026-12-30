@@ -708,3 +708,31 @@ async def test_pull_global_page_boundary(client, auth):
     assert len(set(seen)) == 4
     for size in [0, 201]:
         assert (await client.get(PULL, headers=auth, params={"limit": size})).status_code == 422
+
+
+async def test_pull_memory_profile(client, auth):
+    import tracemalloc
+
+    for i in range(5):
+        await push(
+            client, auth, app_limits=[rule(package_name=f"demo.app{i}_{j}") for j in range(200)]
+        )
+    # Warm SQLAlchemy and FastAPI caches before sampling the entire HTTP path.
+    await pull(client, auth)
+    cursor = None
+    sizes = []
+    peaks = []
+    tracemalloc.start()
+    try:
+        for i in range(5):
+            tracemalloc.reset_peak()
+            page = await pull(client, auth, cursor)
+            assert len(page["app_limits"]) == 200
+            assert bool(page.get("has_more")) == (i < 4)
+            cursor = page["next_cursor"]
+            sizes.append(sum(len(str(r)) for r in page["app_limits"]))
+            peaks.append(tracemalloc.get_traced_memory()[1])
+            del page
+    finally:
+        tracemalloc.stop()
+    print("Five pull pages, row text lengths and peak traced bytes", sizes, peaks)

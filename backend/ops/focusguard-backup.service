@@ -1,0 +1,12 @@
+[Unit]
+Description=FocusGuard verified PostgreSQL backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/focusguard/backend
+Environment=COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+UMask=0077
+ExecStart=/usr/bin/python3 ops/backup.py --retain-days 14
+TimeoutStartSec=45min

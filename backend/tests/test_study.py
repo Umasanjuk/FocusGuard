@@ -1,5 +1,7 @@
+import asyncio
 import base64
 import json
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from uuid import UUID, uuid4
 
@@ -11,9 +13,12 @@ from pydantic import SecretStr, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.models import Question
+from app.main import create_app
+from app.models import Question, StudyDocument
 from app.schemas.study import Quiz
+from app.services.gemini import ProviderFailure
 from app.services.quiz_provider import OfflineProvider, provider_for, question
+from app.services.quotas import sweep
 from app.services.study import MAX_BYTES, inspect_upload
 
 
@@ -167,32 +172,175 @@ async def test_bad_output_atomic(api, payload, monkeypatch):
     assert (await api.get("sync/pull", headers=headers)).json()["question_bank"] == []
 
 
-async def test_vision_adapter(settings, monkeypatch):
-    config = settings.model_copy(
+def live(settings):
+    return settings.model_copy(
         update=dict(
             mock_llm=False,
-            llm_api_key=SecretStr("test-only"),
-            llm_endpoint="https://example.invalid/quiz",
-            llm_model="vision",
+            gemini_api_key=SecretStr(uuid4().hex),
+            ai_daily_cents=100,
+            ai_attempt_cents=10,
         )
     )
-    data = image("PNG")
+
+
+@pytest.mark.parametrize("mime", ["image/png", "application/pdf"])
+async def test_vision_adapter(settings, monkeypatch, mime):
+    config = live(settings)
+    data = image("PNG") if mime == "image/png" else pdf("")
 
     async def respond(self, url, *, headers, json):
-        assert url == config.llm_endpoint
-        assert headers["Authorization"] == "Bearer test-only"
-        content = json["messages"][1]["content"]
-        assert (
-            content[0]["image_url"]["url"]
-            == "data:image/png;base64," + base64.b64encode(data).decode()
-        )
+        assert headers["x-goog-api-key"] == config.gemini_api_key.get_secret_value()
+        assert "?" not in url and url.endswith("/interactions")
+        assert json["model"] == "gemini-3.5-flash-lite" and not json["store"]
+        assert json["generation_config"]["thinking_level"] == "minimal"
+        assert json["response_format"]["schema"]["additionalProperties"] is False
+        part = json["input"][0]
+        assert part["data"] == base64.b64encode(data).decode()
+        if mime == "application/pdf":
+            assert part["resolution"] == "low" and part["type"] == "document"
         return httpx.Response(
             200,
-            request=httpx.Request("POST", url),
-            json={"choices": [{"message": {"content": response}}]},
+            json={
+                "status": "completed",
+                "steps": [{"content": [{"type": "text", "text": response}]}],
+            },
         )
 
     response = json.dumps({"questions": [valid]})
     monkeypatch.setattr(httpx.AsyncClient, "post", respond)
-    result = await provider_for(config).generate(inspect_upload(data, "image/png"))
+    result = await provider_for(config).generate(inspect_upload(data, mime))
     assert Quiz.model_validate(result).questions[0].model_dump() == valid
+
+
+@pytest.mark.parametrize("cause", [429, 503, "timeout", "malformed", "long", 401])
+async def test_provider_failures(settings, monkeypatch, cause):
+    calls = []
+
+    async def respond(*args, **kwargs):
+        calls.append(True)
+        if cause == "timeout":
+            raise httpx.ReadTimeout("private")
+        if isinstance(cause, int):
+            return httpx.Response(cause, text="private")
+        text = (
+            "private"
+            if cause == "malformed"
+            else json.dumps({"questions": [dict(valid, explanation="x" * 401)]})
+        )
+        return httpx.Response(
+            200,
+            json={"status": "completed", "steps": [{"content": [{"type": "text", "text": text}]}]},
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", respond)
+    with pytest.raises(ProviderFailure) as caught:
+        await provider_for(live(settings)).generate(pdf())
+    assert "private" not in str(caught.value)
+    assert len(calls) == (2 if cause in [429, 503, "timeout"] else 1)
+
+
+async def test_interrupted_job_retry(api, payload):
+    headers, owner = await account(api, payload)
+    sessions = api._transport.app.state.sessions
+    async with sessions.begin() as db:
+        ids = [uuid4(), uuid4()]
+        for key, minutes in zip(ids, [11, 1], strict=True):
+            db.add(
+                StudyDocument(
+                    id=key,
+                    user_id=UUID(owner),
+                    original_filename="A.pdf",
+                    mime_type="application/pdf",
+                    file_size=1,
+                    created_at=datetime.now(UTC) - timedelta(minutes=minutes),
+                )
+            )
+    await sweep(sessions)
+    await sweep(sessions)
+    rows = (await api.get("study-notes", headers=headers)).json()
+    assert rows[0]["status"] == "PROCESSING"
+    assert rows[1]["status"] == "FAILED" and "retry" in rows[1]["failure_reason"]
+
+
+async def test_quota_isolation(api, payload):
+    state = api._transport.app.state
+    state.config = state.config.model_copy(update={"upload_user_day": 1, "upload_global_day": 2})
+    a, _ = await account(api, payload)
+    b, _ = await account(api, dict(payload, email="second@example.com"))
+    assert (await post(api, a, pdf())).status_code == 202
+    denied = await post(api, a, pdf())
+    assert denied.status_code == 429 and int(denied.headers["retry-after"]) > 0
+    assert (await post(api, b, pdf())).status_code == 202
+    c, _ = await account(api, dict(payload, email="third@example.com"))
+    assert (await post(api, c, pdf())).status_code == 429
+
+
+async def test_atomic_budget(api, payload, monkeypatch):
+    state = api._transport.app.state
+    state.config = live(state.config).model_copy(update={"ai_daily_cents": 20})
+    state.quiz_provider = provider_for(state.config)
+
+    async def reject(*args):
+        raise ProviderFailure("private")
+
+    monkeypatch.setattr(state.quiz_provider, "generate", reject)
+    headers, _ = await account(api, payload)
+    results = await asyncio.gather(post(api, headers, pdf()), post(api, headers, pdf()))
+    assert sorted(r.status_code for r in results) == [202, 429]
+    (doc,) = (await api.get("study-notes", headers=headers)).json()
+    assert doc["status"] == "FAILED" and "private" not in doc["failure_reason"]
+
+
+async def test_auth_ip_and_account_caps(settings, payload):
+    app = create_app(settings.model_copy(update={"auth_user_day": 1, "auth_ip_day": 2}))
+
+    def client(ip):
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=(ip, 42)), base_url="http://test/api/v1/"
+        )
+
+    data = {k: payload[k] for k in ["email", "password"]}
+    async with app.router.lifespan_context(app), client("192.0.2.1") as a, client("192.0.2.2") as b:
+        assert (await a.post("auth/login", json=data)).status_code == 401
+        assert (
+            await b.post("auth/login", json=dict(data, email=data["email"].upper()))
+        ).status_code == 429
+        assert (
+            await a.post("auth/login", json=dict(data, email="two@example.com"))
+        ).status_code == 401
+        assert (
+            await a.post(
+                "auth/login",
+                headers={"X-Forwarded-For": "192.0.2.9"},
+                json=dict(data, email="three@example.com"),
+            )
+        ).status_code == 429
+
+
+async def test_live_minor_rejected_before_processing(api, payload):
+    state = api._transport.app.state
+    state.config = live(state.config)
+    headers, _ = await account(api, dict(payload, age=17))
+    assert (await post(api, headers, pdf())).status_code == 403
+    assert (await api.get("study-notes", headers=headers)).json() == []
+
+
+async def test_upload_ip_day(api, payload):
+    state = api._transport.app.state
+    state.config = state.config.model_copy(update={"upload_ip_day": 1})
+    a, _ = await account(api, payload)
+    b, _ = await account(api, dict(payload, email="next@example.org"))
+    assert (await post(api, a, pdf())).status_code == 202
+    assert (await post(api, b, pdf())).status_code == 429
+
+
+def test_live_mode_fails_closed(settings):
+    from app.core.config import Settings
+
+    for extra in (
+        {"mock_llm": False},
+        {"cors_origins": ["*"]},
+        {"mock_llm": False, "gemini_api_key": SecretStr(uuid4().hex)},
+    ):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, **{**settings.model_dump(), **extra})

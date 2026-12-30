@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, MetaData, String, func
+from sqlalchemy import CheckConstraint, DateTime, Index, MetaData, String, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
 
 
@@ -45,3 +45,11 @@ class Synced:
 
 class Rule(Synced):
     deleted_at: Mapped[datetime | None]
+
+
+class QuotaBucket(Registry):
+    __tablename__ = "quota_buckets"
+    key: Mapped[bytes] = mapped_column(primary_key=True)
+    used: Mapped[int]
+    expires_at: Mapped[datetime]
+    __table_args__ = (Index("ix_quota_buckets_expires_at", "expires_at", unique=False),)

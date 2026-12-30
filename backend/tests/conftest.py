@@ -12,7 +12,7 @@ from app.main import create_app
 from app.models import DailyUsageLog, UserProfile
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def settings():
     # Never read the development .env in pytest. Require explicit, dedicated credentials.
     required = {"POSTGRES_DB": "focusguard_test", "POSTGRES_USER": "focusguard_test"}
@@ -79,3 +79,13 @@ async def api(settings):
                 async with app.state.sessions.begin() as db:
                     await db.execute(delete(DailyUsageLog).where(DailyUsageLog.user_id.in_(owners)))
                     await db.execute(delete(UserProfile).where(UserProfile.id.in_(owners)))
+
+
+@pytest.fixture(autouse=True)
+def offline_only(monkeypatch):
+    from httpx import AsyncHTTPTransport
+
+    async def denied(*args, **kwargs):
+        pytest.fail("External HTTP is disabled in backend tests")
+
+    monkeypatch.setattr(AsyncHTTPTransport, "handle_async_request", denied)

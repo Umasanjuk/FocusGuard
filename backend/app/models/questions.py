@@ -2,7 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import CheckConstraint as Check
-from sqlalchemy import ForeignKey, ForeignKeyConstraint, Index, UniqueConstraint
+from sqlalchemy import ForeignKey, ForeignKeyConstraint, Index, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base, Created, Synced
@@ -19,6 +19,7 @@ class StudyDocument(Created, Base):
     generated_question_count: Mapped[int] = mapped_column(server_default="0")
     constraints = (
         UniqueConstraint("user_id", "id"),
+        Index("idx_study_pending", "created_at", postgresql_where=text("status='PROCESSING'")),
         Index("idx_documents_owner_created", "user_id", "created_at"),
         Check(
             "file_size BETWEEN 1 AND 10485760 AND mime_type IN ('application/pdf','image/png','image/jpeg','image/webp')",

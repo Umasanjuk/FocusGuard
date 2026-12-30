@@ -34,7 +34,7 @@ class MCQ(BaseModel):
 
 class Quiz(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    questions: list[MCQ] = Field(min_length=1, max_length=10)
+    questions: list[MCQ] = Field(min_length=1, max_length=5)
 
 
 class StudyQuestion(MCQ):

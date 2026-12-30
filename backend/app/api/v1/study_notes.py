@@ -9,6 +9,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.models import Question, StudyDocument
 from app.schemas.study import Accepted, Document, StudyQuestion
+from app.services.quotas import reserve_upload, throttle
 from app.services.study import FORMATS, MAX_BYTES, Unreadable, inspect_upload, process
 
 from .deps import CurrentUser, Database
@@ -88,15 +89,21 @@ async def read_file(file: UploadFile) -> tuple[str, str, bytes]:
 async def upload(
     request: Request, background: BackgroundTasks, user: CurrentUser, db: Database
 ) -> Accepted:
+    if not request.app.state.config.mock_llm and user.age < 18:
+        raise HTTPException(403, "Live study uploads are unavailable for this profile")
+    owner = user.id
+    await db.rollback()  # release the auth connection before streaming the body
+    await throttle(request, "upload", str(owner))
     filename, mime, data = await read_upload(request)
     try:
         source = await to_thread.run_sync(inspect_upload, data, mime)
     except Unreadable as exc:
         raise HTTPException(422, str(exc)) from exc
+    await reserve_upload(db, request.app.state)
     key = uuid4()
     db.add(
         StudyDocument(
-            id=key, user_id=user.id, original_filename=filename, mime_type=mime, file_size=len(data)
+            id=key, user_id=owner, original_filename=filename, mime_type=mime, file_size=len(data)
         )
     )
     await db.commit()
