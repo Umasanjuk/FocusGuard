@@ -57,7 +57,7 @@ class AppDatabase implements FocusApi {
       return await engine.openDatabase(
         file,
         options: OpenDatabaseOptions(
-          version: 6,
+          version: 7,
           onConfigure: (db) async {
             await db.rawQuery('PRAGMA busy_timeout = 5000');
             await db.rawQuery('PRAGMA journal_mode = WAL');
@@ -78,11 +78,11 @@ class AppDatabase implements FocusApi {
             );
           },
           onUpgrade: (db, from, to) async {
-            if (from < 1 || from > 5 || to != 6) {
+            if (from < 1 || from > 6 || to != 7) {
               throw StateError('Unsupported database version');
             }
             // sqflite wraps onUpgrade and user_version in one transaction.
-            await db.execute('SAVEPOINT upgrade_v6');
+            await db.execute('SAVEPOINT upgrade_v7');
             try {
               final ddl = await rootBundle.loadString('assets/data/schema.sql');
               for (final stmt in schemaStatements(
@@ -91,9 +91,9 @@ class AppDatabase implements FocusApi {
                 await db.execute(stmt);
               }
               if (from == 1) await _metadata(db);
-              await db.execute('RELEASE upgrade_v6');
+              await db.execute('RELEASE upgrade_v7');
             } catch (_) {
-              await db.execute('ROLLBACK TO upgrade_v6');
+              await db.execute('ROLLBACK TO upgrade_v7');
               rethrow;
             }
           },

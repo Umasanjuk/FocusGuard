@@ -160,7 +160,7 @@ void main() {
     await db.close();
   });
 
-  for (final source in [2, 3, 4, 5]) {
+  for (final source in [2, 3, 4, 5, 6]) {
     test(
       'v$source upgrade preserves private and synced data plus accounting boundaries',
       () async {
@@ -262,7 +262,7 @@ void main() {
             'recorded_ms': 100,
           });
         }
-        if (source == 5) {
+        if (source >= 5) {
           for (final status in ['COMPLETED', 'ABANDONED', 'WARNING']) {
             final id = uuid();
             await first.insert('study_sessions', {
@@ -328,7 +328,7 @@ void main() {
         }
         final before = {
           for (final table in [
-            if (source == 5) ...[
+            if (source >= 5) ...[
               'study_sessions',
               'study_session_runtime',
               'study_session_apps',
@@ -338,6 +338,7 @@ void main() {
               'urgent_removal_tags',
               'local_reactivations',
             ],
+            if (source == 6) 'focus_mode_unlocks',
             if (source >= 3) 'tracking_session_state',
             if (source >= 4) ...[
               'schedule_apps',
@@ -362,7 +363,7 @@ void main() {
           bridge: vault,
         ).database;
         try {
-          expect(await upgraded.getVersion(), 6);
+          expect(await upgraded.getVersion(), 7);
           for (final entry in before.entries) {
             expect(
               await upgraded.query(
@@ -466,7 +467,7 @@ void main() {
         bridge: vault,
       ).database;
       try {
-        expect(await migrated.getVersion(), 6);
+        expect(await migrated.getVersion(), 7);
         expect((await migrated.query('user_profile')).single['id'], owner);
         expect((await migrated.query('app_limits')).single['id'], rule['id']);
         expect((await migrated.query(questions)).length, 600);

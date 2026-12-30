@@ -31,7 +31,14 @@ class LockOverlayManager(private val ctx: Context) {
 
     private fun dp(n: Int) = (ctx.resources.displayMetrics.density * n).toInt()
 
+    private fun shield(pkg:String,visible:Boolean) {
+        val app=ctx.applicationContext as? com.focusguard.app.FocusApplication ?: return
+        val hint=com.focusguard.app.wellbeing.Observation(System.currentTimeMillis(),pkg,visible)
+        app.worker.post { app.wellbeing.observe(hint) }
+    }
+
     fun hide() {
+        if (root!=null) shield("",false)
         root?.let { runCatching { manager.removeViewImmediate(it) } }
         root = null
         iconPath = null
@@ -269,6 +276,7 @@ class LockOverlayManager(private val ctx: Context) {
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.OPAQUE)
                 manager.addView(view, params)
                 root = view
+                shield(key[if(key.first()=="study") 2 else 0] as String,true)
             }
             rendered = key
             pulse?.start()

@@ -534,3 +534,139 @@ CREATE TRIGGER trg_unlock_modes AFTER INSERT ON focus_xp_ledger
 BEGIN
     INSERT OR IGNORE INTO focus_mode_unlocks SELECT * FROM earned_focus_modes;
 END;
+
+-- Version 7
+-- Local wellbeing history. No cloud identifiers or sync queue.
+CREATE TABLE wellbeing_tracking_state (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ last_reconciled_ms INTEGER, replay_from_ms INTEGER, active_package TEXT, active_session_id TEXT,
+ session_start_ms INTEGER, last_committed_ms INTEGER, last_elapsed_ms INTEGER, boot_count INTEGER,
+ screen_interactive INTEGER NOT NULL DEFAULT 0 CHECK(screen_interactive IN (0,1)),
+ shielded INTEGER NOT NULL DEFAULT 0 CHECK(shielded IN (0,1)),
+ timezone TEXT NOT NULL, last_error_ms INTEGER, last_error_code TEXT
+);
+CREATE TABLE wellbeing_sessions (
+ id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND id GLOB '????????-????-4???-[89ab]???-????????????' AND length(replace(id,'-',''))=32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'), user_id TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE, session_id TEXT NOT NULL, package_name TEXT NOT NULL,
+ usage_date TEXT NOT NULL CHECK(date(usage_date,'+0 days') IS usage_date), start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
+ duration_ms INTEGER NOT NULL CHECK(duration_ms=end_ms-start_ms AND duration_ms>0),
+ counts_as_open INTEGER NOT NULL DEFAULT 0 CHECK(counts_as_open IN (0,1)),
+ kind TEXT NOT NULL CHECK(kind IN ('USAGE','SHIELD','BLOCKED')),
+ source TEXT NOT NULL CHECK(source IN ('LIVE','RECOVERED','IMPORTED')),
+ boot_count INTEGER, timezone TEXT NOT NULL,
+ CHECK(kind='USAGE' OR counts_as_open=0),
+ UNIQUE(user_id,session_id,start_ms)
+);
+CREATE UNIQUE INDEX ux_wellbeing_open_session ON wellbeing_sessions(user_id,session_id) WHERE counts_as_open=1;
+CREATE UNIQUE INDEX idx_wb_session_range ON wellbeing_sessions(user_id,start_ms);
+CREATE INDEX idx_wb_session_package ON wellbeing_sessions(user_id,package_name,start_ms);
+-- Disjoint by induction. Only the predecessor and successor can intersect.
+CREATE TRIGGER trg_wb_insert BEFORE INSERT ON wellbeing_sessions
+WHEN (SELECT end_ms FROM wellbeing_sessions WHERE user_id=NEW.user_id AND start_ms<NEW.end_ms ORDER BY start_ms DESC LIMIT 1)>NEW.start_ms
+BEGIN
+ SELECT RAISE(ABORT,'Overlapping foreground interval');
+END;
+CREATE TRIGGER trg_wb_extend BEFORE UPDATE ON wellbeing_sessions
+WHEN OLD.start_ms<>NEW.start_ms OR OLD.user_id<>NEW.user_id OR
+ EXISTS(SELECT 1 FROM wellbeing_sessions WHERE user_id=NEW.user_id AND start_ms>OLD.start_ms AND start_ms<NEW.end_ms)
+BEGIN
+ SELECT RAISE(ABORT,'Invalid foreground extension');
+END;
+CREATE TABLE wellbeing_daily_apps (
+ user_id TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE, usage_date TEXT NOT NULL CHECK(date(usage_date,'+0 days') IS usage_date), package_name TEXT NOT NULL, app_label TEXT NOT NULL CHECK(length(trim(app_label))>0),
+ foreground_ms INTEGER NOT NULL DEFAULT 0 CHECK(foreground_ms>=0),
+ goal_counted_ms INTEGER NOT NULL DEFAULT 0 CHECK(goal_counted_ms BETWEEN 0 AND foreground_ms),
+ open_count INTEGER NOT NULL DEFAULT 0 CHECK(open_count>=0),
+ session_count INTEGER NOT NULL DEFAULT 0 CHECK(session_count>=0),
+ longest_session_ms INTEGER NOT NULL DEFAULT 0 CHECK(longest_session_ms BETWEEN 0 AND foreground_ms),
+ PRIMARY KEY(user_id,usage_date,package_name)
+);
+CREATE INDEX idx_wb_daily_distribution ON wellbeing_daily_apps(user_id,usage_date,foreground_ms DESC);
+CREATE TABLE wellbeing_hourly_apps (
+ user_id TEXT NOT NULL, usage_date TEXT NOT NULL CHECK(date(usage_date,'+0 days') IS usage_date), package_name TEXT NOT NULL,
+ hour INTEGER NOT NULL CHECK(hour BETWEEN 0 AND 23), foreground_ms INTEGER NOT NULL DEFAULT 0 CHECK(foreground_ms>=0),
+ goal_counted_ms INTEGER NOT NULL DEFAULT 0 CHECK(goal_counted_ms BETWEEN 0 AND foreground_ms),
+ open_count INTEGER NOT NULL DEFAULT 0 CHECK(open_count>=0),
+ PRIMARY KEY(user_id,usage_date,package_name,hour),
+ FOREIGN KEY(user_id,usage_date,package_name) REFERENCES wellbeing_daily_apps(user_id,usage_date,package_name) ON DELETE CASCADE
+);
+CREATE INDEX idx_wb_hourly_distribution ON wellbeing_hourly_apps(user_id,usage_date,hour);
+CREATE TABLE wellbeing_goals (
+ id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND id GLOB '????????-????-4???-[89ab]???-????????????' AND length(replace(id,'-',''))=32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'), user_id TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE, effective_date TEXT NOT NULL CHECK(date(effective_date,'+0 days') IS effective_date),
+ target_minutes INTEGER NOT NULL CHECK(target_minutes BETWEEN 1 AND 1440),
+ reward_eligible INTEGER NOT NULL DEFAULT 0 CHECK(reward_eligible IN (0,1)),
+ baseline_minutes INTEGER CHECK(baseline_minutes BETWEEN 0 AND 1500),
+ accepted_at_ms INTEGER NOT NULL, origin TEXT NOT NULL CHECK(origin IN ('MANUAL','ADAPTIVE')),
+ revision INTEGER NOT NULL CHECK(revision>0), UNIQUE(user_id,effective_date,revision), UNIQUE(user_id,id)
+);
+CREATE INDEX idx_wb_goal_effective ON wellbeing_goals(user_id,effective_date DESC,revision DESC);
+CREATE TRIGGER trg_wb_goal_revision BEFORE UPDATE ON wellbeing_goals
+BEGIN
+ SELECT RAISE(ABORT,'Create a new goal revision');
+END;
+CREATE TABLE wellbeing_goal_exclusions (
+ goal_id TEXT NOT NULL REFERENCES wellbeing_goals(id) ON DELETE CASCADE, package_name TEXT NOT NULL,
+ scope TEXT NOT NULL CHECK(scope IN ('ESSENTIAL','STUDY_PHASE')), PRIMARY KEY(goal_id,package_name,scope)
+);
+CREATE TABLE wellbeing_days (
+ user_id TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE, usage_date TEXT NOT NULL CHECK(date(usage_date,'+0 days') IS usage_date), timezone TEXT NOT NULL, day_start_ms INTEGER NOT NULL, day_end_ms INTEGER NOT NULL,
+ total_ms INTEGER NOT NULL DEFAULT 0 CHECK(total_ms BETWEEN 0 AND day_end_ms-day_start_ms),
+ goal_counted_ms INTEGER NOT NULL DEFAULT 0 CHECK(goal_counted_ms BETWEEN 0 AND total_ms),
+ covered_ms INTEGER NOT NULL DEFAULT 0 CHECK(covered_ms BETWEEN 0 AND day_end_ms-day_start_ms),
+ coverage TEXT NOT NULL CHECK(coverage IN ('OPEN','COMPLETE','PARTIAL','UNKNOWN','INVALID')),
+ gap_flags INTEGER NOT NULL DEFAULT 0, goal_id TEXT, checked_at_ms INTEGER, qualified_focus_ms INTEGER,
+ consistency_result INTEGER CHECK(consistency_result IN (0,1)),
+ discipline_result INTEGER CHECK(discipline_result IN (0,1)), finalized_at_ms INTEGER,
+ PRIMARY KEY(user_id,usage_date), CHECK(day_end_ms>day_start_ms),
+ FOREIGN KEY(user_id,goal_id) REFERENCES wellbeing_goals(user_id,id),
+ CHECK(discipline_result IS NOT 1 OR (coverage='COMPLETE' AND goal_id IS NOT NULL AND finalized_at_ms IS NOT NULL))
+);
+CREATE TABLE wellbeing_gaps (
+ id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND id GLOB '????????-????-4???-[89ab]???-????????????' AND length(replace(id,'-',''))=32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'), user_id TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE, start_ms INTEGER NOT NULL, end_ms INTEGER CHECK(end_ms>start_ms),
+ reason TEXT NOT NULL CHECK(reason IN ('USAGE_REVOKED','SERVICE_GAP','EVENTS_MISSING','CLOCK_CHANGE','BOOT','OVERLAY_UNKNOWN','CLASSIFICATION_UNKNOWN','COLLECTOR_FAILURE'))
+);
+CREATE INDEX idx_wb_gaps ON wellbeing_gaps(user_id,start_ms,end_ms);
+CREATE TABLE wellbeing_suggestions (
+ id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND id GLOB '????????-????-4???-[89ab]???-????????????' AND length(replace(id,'-',''))=32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'), user_id TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE, created_at_ms INTEGER NOT NULL, baseline_minutes INTEGER NOT NULL CHECK(baseline_minutes>=0),
+ suggested_minutes INTEGER NOT NULL CHECK(suggested_minutes BETWEEN 1 AND 1440),
+ status TEXT NOT NULL CHECK(status IN ('PENDING','ACCEPTED','MODIFIED','REJECTED','EXPIRED')), resolved_at_ms INTEGER
+);
+CREATE UNIQUE INDEX ux_wb_pending_suggestion ON wellbeing_suggestions(user_id) WHERE status='PENDING';
+CREATE TABLE wellbeing_preferences (
+ user_id TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+ reminders_enabled INTEGER NOT NULL DEFAULT 0 CHECK(reminders_enabled IN (0,1)),
+ quiet_start_minute INTEGER CHECK(quiet_start_minute BETWEEN 0 AND 1439), quiet_end_minute INTEGER CHECK(quiet_end_minute BETWEEN 0 AND 1439),
+ reminder_cap INTEGER NOT NULL DEFAULT 1 CHECK(reminder_cap BETWEEN 0 AND 2),
+ adaptive_enabled INTEGER NOT NULL DEFAULT 0 CHECK(adaptive_enabled IN (0,1)),
+ suggested_floor_minutes INTEGER NOT NULL DEFAULT 90 CHECK(suggested_floor_minutes BETWEEN 1 AND 1440)
+);
+INSERT INTO wellbeing_preferences(user_id) SELECT id FROM user_profile;
+CREATE TRIGGER trg_wb_preferences AFTER INSERT ON user_profile
+BEGIN
+ INSERT INTO wellbeing_preferences(user_id) VALUES(NEW.id);
+END;
+CREATE TABLE wellbeing_reminders (
+ user_id TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE, usage_date TEXT NOT NULL CHECK(date(usage_date,'+0 days') IS usage_date), slot INTEGER NOT NULL CHECK(slot IN (1,2)), kind TEXT NOT NULL CHECK(kind IN ('GOAL','STREAK')),
+ claimed_at_ms INTEGER NOT NULL, sent_at_ms INTEGER, PRIMARY KEY(user_id,usage_date,slot), UNIQUE(user_id,usage_date,kind)
+);
+CREATE TABLE wellbeing_streaks (
+ user_id TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK(kind IN ('CONSISTENCY','DISCIPLINE')), current_days INTEGER NOT NULL DEFAULT 0 CHECK(current_days>=0),
+ longest_days INTEGER NOT NULL DEFAULT 0 CHECK(longest_days>=current_days), last_qualified_date TEXT,
+ evaluated_through TEXT, PRIMARY KEY(user_id,kind)
+);
+CREATE TABLE wellbeing_rewards (
+ id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND id GLOB '????????-????-4???-[89ab]???-????????????' AND length(replace(id,'-',''))=32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'), user_id TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK(kind IN ('CONSISTENCY','DISCIPLINE')), milestone INTEGER NOT NULL CHECK(milestone IN (3,7,15,30,50,100,365)),
+ earned_date TEXT NOT NULL CHECK(date(earned_date,'+0 days') IS earned_date),
+ points INTEGER NOT NULL CHECK(points=(CASE milestone WHEN 3 THEN 5 WHEN 7 THEN 10 WHEN 15 THEN 20 WHEN 30 THEN 40 WHEN 50 THEN 60 WHEN 100 THEN 100 ELSE 365 END)*(CASE kind WHEN 'DISCIPLINE' THEN 2 ELSE 1 END)),
+ awarded_at_ms INTEGER NOT NULL, celebrated_at_ms INTEGER, UNIQUE(user_id,kind,milestone)
+);
+CREATE INDEX idx_wb_uncelebrated ON wellbeing_rewards(user_id,awarded_at_ms) WHERE celebrated_at_ms IS NULL;
+CREATE TRIGGER trg_wb_reward BEFORE INSERT ON wellbeing_rewards
+WHEN NOT EXISTS(SELECT 1 FROM wellbeing_streaks WHERE user_id=NEW.user_id AND kind=NEW.kind AND longest_days>=NEW.milestone)
+BEGIN
+ SELECT RAISE(ABORT,'Missing streak');
+END;
+CREATE TRIGGER trg_wb_reward_fixed BEFORE UPDATE ON wellbeing_rewards
+WHEN OLD.celebrated_at_ms IS NOT NULL OR NEW.celebrated_at_ms IS NULL OR NEW.id<>OLD.id OR NEW.user_id<>OLD.user_id OR NEW.kind<>OLD.kind OR NEW.milestone<>OLD.milestone OR NEW.points<>OLD.points OR NEW.earned_date<>OLD.earned_date OR NEW.awarded_at_ms<>OLD.awarded_at_ms
+BEGIN
+ SELECT RAISE(ABORT,'Invalid award change');
+END;

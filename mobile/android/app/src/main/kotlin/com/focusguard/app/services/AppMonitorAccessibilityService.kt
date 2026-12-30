@@ -21,6 +21,7 @@ import com.focusguard.app.data.Challenge
 import com.focusguard.app.data.State
 import com.focusguard.app.domain.Policy.Gate
 import com.focusguard.app.overlay.LockOverlayManager
+import com.focusguard.app.wellbeing.Observation
 import com.focusguard.app.receivers.MidnightResetReceiver
 
 /** Window events provide package transitions only. No reads of nodes, text or gestures. */
@@ -70,6 +71,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         when (action) {
             Intent.ACTION_SCREEN_OFF, Intent.ACTION_SHUTDOWN -> switchTo("", true)
             Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON -> if (Device.unlocked(this)) {
+                host.worker.post { host.wellbeing.request() }
                 host.worker.post {
                     runCatching { host.store.boundary(System.currentTimeMillis(), true) }
                         .onFailure { report("unlock", it) }
@@ -89,6 +91,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         windowsInOrder.reset(0)
         connected = true
         host.protection.connect()
+        host.worker.post { host.wellbeing.monitoring(true) }
         owner = host.protection.generation
         host.invalidation.listener = invalidate
         record("Service","Bound")
@@ -185,6 +188,11 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         val decision = windowsInOrder.offer(pkg, event.eventTime, transient, current,
             current.isNotEmpty() && !transient && Device.usage(this))
         dispatch(decision)
+        if (!transient) observe(Observation(System.currentTimeMillis(),pkg))
+    }
+
+    private fun observe(event:Observation) {
+        host.worker.post { host.wellbeing.observe(event) }
     }
 
     private fun nonApplication(event: AccessibilityEvent): Boolean {
@@ -226,6 +234,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     }
 
     private fun switchTo(pkg: String, boundary: Boolean = false, recovered: String? = null) {
+        if (boundary) observe(Observation(System.currentTimeMillis(),"",off=true))
         if (boundary) record("Exit","Authoritative · screen off or shutdown",active)
         else if (pkg.isNotEmpty()) record("Transition","Window · token ${generation + 1}",pkg)
         if (pkg.isEmpty()) windowsInOrder.reset(SystemClock.uptimeMillis())
@@ -461,6 +470,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     }
 
     private fun detach(reason: String) {
+        host.worker.post { host.wellbeing.monitoring(false) }
         record("Service",reason)
         if (host.invalidation.listener !== invalidate) return
         host.invalidation.listener = null

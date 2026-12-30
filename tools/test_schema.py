@@ -180,5 +180,56 @@ class Storage(unittest.TestCase):
         self.assertEqual(self.sql('PRAGMA integrity_check').fetchone()[0], 'ok')
 
 
+    def test_v6_upgrade_preserves_every_table_and_rollback(self):
+        snapshot = (ROOT/'mobile/test/schema_v6.sql').read_text(encoding='utf-8')
+        self.assertTrue(SCHEMA.startswith(snapshot))
+        suffix = SCHEMA[SCHEMA.index('-- Version 7'):]
+        original = self.db
+        self.db = sqlite3.connect(':memory:', isolation_level=None)
+        self.addCleanup(self.db.close)
+        self.sql = self.db.execute
+        self.db.executescript(snapshot)
+        self.profile(29,'COGNITIVE_FRICTION')
+        self.sql("UPDATE tracking_session_state SET last_committed_ms=12345,boot_count=3")
+        self.sql("INSERT INTO app_limits(id,user_id,package_name,app_label,daily_limit_minutes) VALUES(?,?,'video','Video',5)",(uid(),self.user))
+        self.day('video', TODAY, 225)
+        self.db.executemany("INSERT INTO question_bank VALUES ("+','.join('?' for _ in original.execute('SELECT * FROM question_bank LIMIT 1').fetchone())+")",original.execute('SELECT * FROM question_bank'))
+        self.sql('PRAGMA user_version=6')
+        def contents():
+            return {name:self.sql('SELECT * FROM '+name+' ORDER BY rowid').fetchall()
+                    for name, in self.sql("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+        before=contents()
+        with self.assertRaises(sqlite3.OperationalError):
+            self.db.executescript("SAVEPOINT upgrade_v7;"+suffix+"CREATE TABLE wellbeing_days(conflict);")
+        self.sql("ROLLBACK TO upgrade_v7")
+        self.sql("RELEASE upgrade_v7")
+        self.assertEqual(contents(),before)
+        self.assertEqual(self.sql('PRAGMA user_version').fetchone()[0],6)
+        self.db.executescript("SAVEPOINT upgrade_v7;"+suffix+"PRAGMA user_version=7; RELEASE upgrade_v7;")
+        after=contents()
+        self.assertEqual({name:after[name] for name in before},before)
+        self.assertEqual(self.sql('PRAGMA foreign_key_check').fetchall(),[])
+        self.assertEqual(self.sql('SELECT count(*) FROM wellbeing_preferences').fetchone()[0],1)
+
+    def test_wellbeing_ranges_and_unique_open(self):
+        def insert(start,end,kind,opened=0,session=None):
+            self.sql("""INSERT INTO wellbeing_sessions
+                (id,user_id,session_id,package_name,usage_date,start_ms,end_ms,duration_ms,counts_as_open,kind,source,timezone)
+                VALUES(?,?,?,'unlimited',?,?,?,?,?,?,'LIVE','UTC')""",
+                (uid(),self.user,session or uid(),TODAY,start,end,end-start,opened,kind))
+        session=uid()
+        insert(100,200,'BLOCKED',0,session)
+        self.sql("UPDATE wellbeing_sessions SET end_ms=1200,duration_ms=1100,kind='USAGE',counts_as_open=1")
+        insert(1200,1300,'SHIELD')
+        for kind in ['SHIELD','BLOCKED','USAGE']:
+            with self.assertRaises(sqlite3.IntegrityError):
+                insert(1100,1500,kind)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.sql("UPDATE wellbeing_sessions SET end_ms=1300,duration_ms=1200 WHERE start_ms=100")
+        with self.assertRaises(sqlite3.IntegrityError):
+            insert(1300,1400,'USAGE',1,session)
+        self.assertEqual(self.sql("SELECT count(*) FROM wellbeing_sessions").fetchone()[0],2)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,3 +1,4 @@
+import 'features/wellbeing/overview.dart';
 import 'dart:async';
 import 'shared/widgets/ui.dart';
 import 'features/onboarding/onboarding.dart';
@@ -41,6 +42,7 @@ class _FocusGuardState extends ConsumerState<FocusGuard>
     _midnight = Timer(
       tomorrow.difference(now) + const Duration(milliseconds: 100),
       () {
+        ref.invalidate(reports);
         ref.invalidate(today);
         _watchDate();
       },
@@ -65,6 +67,7 @@ class _FocusGuardState extends ConsumerState<FocusGuard>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _watchDate();
+      ref.invalidate(reports);
       ref.invalidate(today);
       ref.invalidate(installed);
     }

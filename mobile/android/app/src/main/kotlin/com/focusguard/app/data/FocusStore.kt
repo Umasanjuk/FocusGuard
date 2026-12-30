@@ -31,6 +31,7 @@ data class Challenge(
 
 class FocusStore(context: Context, private val db: SQLiteDatabase, private val log: TrackingDiagnostics) {
     private val credits = mutableListOf<Credit>()
+    val wellbeing = com.focusguard.app.wellbeing.WellbeingStore(db)
     val studyRuntime = com.focusguard.app.study.StudyRuntimeStore(db)
     private val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
     fun now() = Stamp(System.currentTimeMillis(), SystemClock.elapsedRealtime(), boot.toLong())

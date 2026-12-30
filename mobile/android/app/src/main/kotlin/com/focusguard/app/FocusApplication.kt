@@ -23,6 +23,7 @@ class FocusApplication : Application() {
             if (getDatabasePath(FILE).exists()) study.refresh(false)
         }
     }
+    val wellbeing by lazy { com.focusguard.app.wellbeing.WellbeingCollector(this) }
     val enforcement by lazy { com.focusguard.app.enforcement.EnforcementCoordinator(this) }
     val icons by lazy { com.focusguard.app.data.AppIconRepository(this) }
     val diagnostics by lazy { com.focusguard.app.data.TrackingDiagnostics(this) }
@@ -39,7 +40,7 @@ class FocusApplication : Application() {
             val db = SQLiteDatabase.openDatabase(file.path, null,
                 SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING)
             try {
-                check(db.version == 6)
+                check(db.version == 7)
                 db.rawQuery("PRAGMA busy_timeout=5000", null).use { check(it.moveToFirst()) }
                 db.setForeignKeyConstraintsEnabled(true)
                 db.execSQL("PRAGMA recursive_triggers=ON")
@@ -52,6 +53,7 @@ class FocusApplication : Application() {
 
     fun erase() {
         check(Looper.myLooper() == worker.looper)
+        wellbeing.reset()
         study.erase()
         opened?.close()
         opened = null
@@ -63,5 +65,5 @@ class FocusApplication : Application() {
         ContactVault.clear()
     }
 
-    companion object { private const val FILE = "focusguard.db" }
+    companion object { internal const val FILE = "focusguard.db" }
 }

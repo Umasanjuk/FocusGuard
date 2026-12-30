@@ -97,6 +97,10 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "refreshWellbeing") {
+            host.worker.post { host.wellbeing.request { ok -> host.ui.post { result.success(ok) } } }
+            return
+        }
         if (call.method == "consumeStudyRoute") {
             val pending = route(intent)
             if (pending != null) intent.action = null
