@@ -117,7 +117,8 @@ class _OnboardingState extends ConsumerState<Onboarding> {
           ),
           space,
         ],
-        TextButton(
+        AppButton(
+          variant: AppButtonVariant.text,
           onPressed: saving
               ? null
               : () => Navigator.push(
@@ -132,7 +133,9 @@ class _OnboardingState extends ConsumerState<Onboarding> {
           'Your name, email and phone are saved in your private local profile. They stay on this device unless you link a cloud account. Age locks after confirmation.',
         ),
         space,
-        FilledButton(
+        AppButton(
+          variant: AppButtonVariant.primary,
+          status: saving ? AppButtonStatus.loading : AppButtonStatus.idle,
           onPressed: saving ? null : save,
           child: Text(saving ? 'Saving…' : 'Review profile'),
         ),

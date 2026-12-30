@@ -2,6 +2,18 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'dart:async';
+import 'app_button.dart';
+import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_dimensions.dart';
+export '../../core/theme/app_colors.dart';
+export '../../core/theme/app_dimensions.dart';
+export '../../core/theme/app_motion.dart';
+export '../../core/theme/app_haptics.dart';
+export 'app_button.dart';
+export 'app_icon_button.dart';
+export 'app_toggle.dart';
+export 'app_chip.dart';
+export 'app_navigation_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/database/app_database.dart';
 import '../../features/lock_engine/models.dart';
@@ -73,7 +85,7 @@ class Sheet extends StatelessWidget {
       padding: EdgeInsets.all(padding),
       decoration: BoxDecoration(
         color: c.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(AppDimensions.card),
         border: Border.all(color: c.outlineVariant),
       ),
       child: Material(
@@ -123,7 +135,10 @@ class Body extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: 680),
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(22, 26, 22, 48),
+          padding: EdgeInsets.symmetric(
+            horizontal: AppDimensions.gutter(MediaQuery.sizeOf(context).width),
+            vertical: AppDimensions.xl,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: children,
@@ -148,8 +163,9 @@ Future<bool> confirm(
   BuildContext context,
   String title,
   String description,
-  String action,
-) async =>
+  String action, {
+  bool destructive = false,
+}) async =>
     await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -157,11 +173,17 @@ Future<bool> confirm(
         scrollable: true,
         content: Text(description),
         actions: [
-          TextButton(
+          AppButton(
+            variant: AppButtonVariant.text,
+            compact: true,
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          AppButton(
+            compact: true,
+            variant: destructive
+                ? AppButtonVariant.destructive
+                : AppButtonVariant.primary,
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(action),
           ),
@@ -171,9 +193,7 @@ Future<bool> confirm(
     false;
 
 Duration motion(BuildContext context, int ms) =>
-    MediaQuery.disableAnimationsOf(context)
-    ? Duration.zero
-    : Duration(milliseconds: ms);
+    AppMotion.duration(context, ms);
 
 class FocusMark extends StatelessWidget {
   const FocusMark({this.size = 66, this.color, super.key});
@@ -186,7 +206,7 @@ class FocusMark extends StatelessWidget {
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: 1),
         curve: Curves.easeOutCubic,
-        duration: motion(context, 750),
+        duration: motion(context, AppMotion.mark),
         builder: (context, value, _) => CustomPaint(
           painter: _MarkPainter(
             color ?? Theme.of(context).colorScheme.primary,
@@ -224,7 +244,7 @@ class _MarkPainter extends CustomPainter {
     canvas.drawCircle(
       const Offset(32, 46),
       4 * progress,
-      Paint()..color = const Color(0xffBD9555),
+      Paint()..color = color,
     );
   }
 

@@ -39,8 +39,14 @@ class _HoldActionState extends State<HoldAction>
     progress.forward(from: 0);
     timer = Timer(const Duration(seconds: 3), () {
       cancel();
-      if (ModalRoute.of(context)?.isCurrent == true) widget.confirm?.call();
+      if (ModalRoute.of(context)?.isCurrent == true) _confirmHold();
     });
+  }
+
+  void _confirmHold() {
+    if (widget.confirm == null) return;
+    AppHaptics.complete();
+    widget.confirm?.call();
   }
 
   Future<void> alternative() async {
@@ -51,18 +57,22 @@ class _HoldActionState extends State<HoldAction>
         title: Text('${widget.label}?'),
         content: const Text('This takes effect immediately.'),
         actions: [
-          TextButton(
+          AppButton(
+            variant: AppButtonVariant.text,
+            compact: true,
             onPressed: () => Navigator.pop(c, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          AppButton(
+            variant: AppButtonVariant.destructive,
+            compact: true,
             onPressed: () => Navigator.pop(c, true),
             child: const Text('Confirm now'),
           ),
         ],
       ),
     );
-    if (yes == true && mounted) widget.confirm?.call();
+    if (yes == true && mounted) _confirmHold();
   }
 
   @override
@@ -93,8 +103,10 @@ class _HoldActionState extends State<HoldAction>
         child: Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.errorContainer,
-            borderRadius: BorderRadius.circular(20),
+            color: widget.confirm == null
+                ? AppColors.of(context).highest
+                : AppColors.of(context).destructive,
+            borderRadius: BorderRadius.circular(AppDimensions.control),
           ),
           child: Column(
             children: [
@@ -103,21 +115,35 @@ class _HoldActionState extends State<HoldAction>
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
-                  color: Theme.of(context).colorScheme.onErrorContainer,
+                  color: widget.confirm == null
+                      ? AppColors.of(context).onDisabled
+                      : AppColors.of(context).onDestructive,
                 ),
               ),
-              const Text('Hold for 3 seconds'),
+              Text(
+                'Hold for 3 seconds',
+                style: TextStyle(
+                  color: widget.confirm == null
+                      ? AppColors.of(context).onDisabled
+                      : AppColors.of(context).onDestructive,
+                ),
+              ),
               const SizedBox(height: 8),
               AnimatedBuilder(
                 animation: progress,
-                builder: (_, _) =>
-                    LinearProgressIndicator(value: progress.value),
+                builder: (_, _) => LinearProgressIndicator(
+                  color: AppColors.of(context).onDestructive,
+                  backgroundColor: Colors.transparent,
+                  value: progress.value,
+                ),
               ),
             ],
           ),
         ),
       ),
-      TextButton(
+      AppButton(
+        variant: AppButtonVariant.text,
+        compact: true,
         onPressed: widget.confirm == null ? null : alternative,
         child: const Text('Confirm with taps instead'),
       ),

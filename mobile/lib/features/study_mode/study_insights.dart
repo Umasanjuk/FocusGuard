@@ -137,6 +137,7 @@ class StudyInsights extends ConsumerWidget {
     final accuracy = d?['recall_accuracy_percent'];
     return Sheet([
       Text('Study Insights', style: Theme.of(context).textTheme.titleLarge),
+      smallSpace,
       if (d == null)
         Text(
           snapshot.hasError
@@ -151,7 +152,9 @@ class StudyInsights extends ConsumerWidget {
         else ...[
           Text(
             '${duration(d['weekly_focus_seconds'] as int)} focused',
-            style: Theme.of(context).textTheme.headlineSmall,
+            style: Theme.of(context).textTheme.headlineSmall!.copyWith(
+              color: AppColors.of(context).accentStrong,
+            ),
           ),
           Text(
             '${d["completed_sessions"]} completed · ${d["abandoned_sessions"]} abandoned',

@@ -42,7 +42,7 @@ class Medal extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final premium = days == 365;
-    final tint = gold ? const Color(0xffd7b56e) : const Color(0xff97bca7);
+    final tint = gold ? AppColors.goldMedal : AppColors.sageMedal;
     return Container(
       width: size,
       height: size,
@@ -53,14 +53,14 @@ class Medal extends StatelessWidget {
         border: Border.all(
           width: premium ? 3 : 1,
           color: earned
-              ? (premium ? const Color(0xffffe8ac) : tint)
+              ? (premium ? AppColors.medalEdge : tint)
               : scheme.outlineVariant,
         ),
         gradient: earned && premium
             ? LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [const Color(0xfffff2cb), tint, tint],
+                colors: [AppColors.legend, tint, tint],
               )
             : null,
       ),
@@ -73,7 +73,7 @@ class Medal extends StatelessWidget {
             ? Icons.shield
             : Icons.local_florist,
         size: size * .54,
-        color: earned ? const Color(0xff24332c) : scheme.onSurfaceVariant,
+        color: earned ? AppColors.medalInk : scheme.onSurfaceVariant,
       ),
     );
   }
@@ -188,7 +188,8 @@ class Gallery extends StatelessWidget {
 }
 
 class Celebration extends StatelessWidget {
-  const Celebration(this.award, {super.key});
+  const Celebration(this.award, {super.key,this.name});
+ final String? name;
   final Award award;
   @override
   Widget build(BuildContext context) {
@@ -199,12 +200,13 @@ class Celebration extends StatelessWidget {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (MediaQuery.disableAnimationsOf(context))
+if(name!=null)Text('Well done, $name!',textAlign:TextAlign.center),
+ if (MediaQuery.disableAnimationsOf(context))
             badge
           else
             TweenAnimationBuilder<double>(
               tween: Tween(begin: .65, end: 1),
-              duration: const Duration(milliseconds: 450),
+              duration: const Duration(milliseconds: AppMotion.reveal),
               curve: Curves.easeOutBack,
               builder: (_, scale, child) =>
                   Transform.scale(scale: scale, child: child),
@@ -231,7 +233,9 @@ class Celebration extends StatelessWidget {
         ],
       ),
       actions: [
-        FilledButton(
+        AppButton(
+          variant: AppButtonVariant.primary,
+          compact: true,
           onPressed: () => Navigator.pop(context, true),
           child: const Text('Continue'),
         ),
@@ -243,7 +247,8 @@ class Celebration extends StatelessWidget {
 // Only mounted on Today. SQLite remains the queue if the tab disappears,
 // the device locks, or the process exits before Continue.
 class CelebrationQueue extends ConsumerStatefulWidget {
-  const CelebrationQueue(this.progress, {super.key});
+  const CelebrationQueue(this.progress, {super.key,this.name});
+ final String? name;
   final Progress progress;
   @override
   ConsumerState<CelebrationQueue> createState() => _CelebrationQueueState();
@@ -308,7 +313,7 @@ class _CelebrationQueueState extends ConsumerState<CelebrationQueue>
         final accepted = await showDialog<bool>(
           context: context,
           barrierDismissible: false,
-          builder: (_) => Celebration(a),
+          builder: (_) => Celebration(a,name:widget.name),
         );
         if (accepted != true) break;
         await acknowledge(db, a, DateTime.now().millisecondsSinceEpoch);

@@ -25,11 +25,14 @@ class _Removal extends ConsumerStatefulWidget {
 }
 
 class _RemovalState extends ConsumerState<_Removal> {
-  bool busy = false;
+  bool busy = false, urgent = false;
   String reason = 'Unspecified';
   Future<void> submit(bool now) async {
     if (busy) return;
-    setState(() => busy = true);
+    setState(() {
+      urgent = now;
+      busy = true;
+    });
     final ok = await commit(
       context,
       ref,
@@ -61,7 +64,11 @@ class _RemovalState extends ConsumerState<_Removal> {
             'This removes the daily restriction and scheduled window links. Usage and answers stay in your history.',
           ),
           space,
-          FilledButton(
+          AppButton(
+            variant: AppButtonVariant.primary,
+            status: busy && !urgent
+                ? AppButtonStatus.loading
+                : AppButtonStatus.idle,
             onPressed: busy ? null : () => submit(false),
             child: const Text('Remove tomorrow'),
           ),
@@ -81,7 +88,7 @@ class _RemovalState extends ConsumerState<_Removal> {
                     'Work/Study',
                     'No longer needed',
                   ])
-                    ChoiceChip(
+                    AppChip(
                       label: Text(tag),
                       selected: reason == tag,
                       onSelected: (on) =>
@@ -106,14 +113,10 @@ class RemoveButton extends StatelessWidget {
   const RemoveButton(this.budget, {super.key});
   final Budget budget;
   @override
-  Widget build(BuildContext context) => OutlinedButton.icon(
-    style: budget.lives == 0
-        ? OutlinedButton.styleFrom(
-            foregroundColor: Theme.of(context).colorScheme.error,
-          )
-        : null,
+  Widget build(BuildContext context) => AppButton(
+    variant: AppButtonVariant.destructive,
     icon: const Icon(Icons.remove_circle_outline),
-    label: const Text('Remove restriction'),
+    child: const Text('Remove restriction'),
     onPressed: () async {
       if (await confirmRemoval(context, {
             budget.app.packageId,
@@ -198,7 +201,8 @@ class _RemovalPickerState extends ConsumerState<RemovalPicker> {
             ),
             Padding(
               padding: const EdgeInsets.all(16),
-              child: FilledButton(
+              child: AppButton(
+                variant: AppButtonVariant.primary,
                 onPressed: selected.isEmpty
                     ? null
                     : () async {

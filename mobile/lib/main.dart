@@ -98,17 +98,20 @@ class Root extends ConsumerWidget {
               'Your information has not been removed. Unlock your phone and try again.',
             ),
             space,
-            FilledButton(
+            AppButton(
+              variant: AppButtonVariant.primary,
               onPressed: () => ref.invalidate(today),
               child: const Text('Retry'),
             ),
-            TextButton(
+            AppButton(
+              variant: AppButtonVariant.destructive,
               onPressed: () async {
                 if (await confirm(
                       context,
                       'Erase private storage?',
                       'This permanently removes the profile, usage history and settings from this phone.',
                       'Erase',
+                      destructive: true,
                     ) &&
                     context.mounted) {
                   await commit(context, ref, (a) => a.erase());

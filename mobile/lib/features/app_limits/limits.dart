@@ -38,7 +38,7 @@ class BudgetCard extends StatelessWidget {
                 ),
               ),
               if (onTap != null && b.gate != "PROTECTED")
-                IconButton(
+                AppIconButton(
                   onPressed: onTap,
                   icon: const Icon(Icons.edit_outlined),
                   tooltip: 'Edit ${b.app.label}',
@@ -50,6 +50,9 @@ class BudgetCard extends StatelessWidget {
           if (b.enabled) ...[
             space,
             LinearProgressIndicator(
+              color: locked
+                  ? AppColors.of(context).warning
+                  : AppColors.of(context).primary,
               value: (b.secondsUsed / total).clamp(0.0, 1.0),
               borderRadius: BorderRadius.circular(8),
               minHeight: 8,
@@ -71,10 +74,11 @@ class BudgetCard extends StatelessWidget {
             ),
           if (b.partial) const Text('Partial usage history'),
           if (locked)
-            TextButton.icon(
+            AppButton(
+              variant: AppButtonVariant.secondary,
               onPressed: () => lockedActions(context, b),
               icon: const Icon(Icons.lock_outline),
-              label: const Text("Locked · View options"),
+              child: const Text("Locked · View options"),
             ),
         ]),
       ),
@@ -90,19 +94,21 @@ class Limits extends StatelessWidget {
     const Heading('Plan your time', 'App limits'),
     for (final b in s.budgets)
       BudgetCard(b, s.quizMode, onTap: () => editBudget(context, b.app, b)),
-    FilledButton.icon(
+    AppButton(
+      variant: AppButtonVariant.primary,
       onPressed: () => context.push('/picker'),
       icon: const Icon(Icons.add),
-      label: const Text('Choose an app'),
+      child: const Text('Choose an app'),
     ),
     smallSpace,
-    OutlinedButton.icon(
+    AppButton(
+      variant: AppButtonVariant.outlined,
       onPressed: () => Navigator.push(
         context,
         MaterialPageRoute<void>(builder: (_) => const RemovalPicker()),
       ),
       icon: const Icon(Icons.remove),
-      label: const Text('Remove an app'),
+      child: const Text('Remove an app'),
     ),
     const SizedBox(height: 32),
     Text('Scheduled windows', style: Theme.of(context).textTheme.titleLarge),
@@ -126,10 +132,11 @@ class Limits extends StatelessWidget {
       ]),
       space,
     ],
-    OutlinedButton.icon(
+    AppButton(
+      variant: AppButtonVariant.secondary,
       onPressed: s.budgets.isEmpty ? null : () => context.push('/window'),
       icon: const Icon(Icons.schedule),
-      label: const Text('Add a scheduled window'),
+      child: const Text('Add a scheduled window'),
     ),
     if (s.budgets.isEmpty) const Text('Choose an app first.'),
   ]);
@@ -188,7 +195,7 @@ class _BudgetDialogState extends ConsumerState<_BudgetDialog> {
           spacing: 8,
           children: [
             for (final n in [15, 30, 60])
-              ActionChip(
+              AppChip.action(
                 label: Text('$n'),
                 onPressed: () => minutes.text = '$n',
               ),
@@ -207,12 +214,15 @@ class _BudgetDialogState extends ConsumerState<_BudgetDialog> {
             selected: {extension},
             onSelectionChanged: saving
                 ? null
-                : (v) => setState(() => extension = v.single),
+                : (v) {
+                    if (v.single != extension) AppHaptics.select();
+                    setState(() => extension = v.single);
+                  },
           ),
         ],
         if (widget.previous != null) ...[
           if (!saving) RemoveButton(widget.previous!),
-          SwitchListTile(
+          AppToggle(
             contentPadding: EdgeInsets.zero,
             title: const Text('Daily limit'),
             value: enabled,
@@ -225,11 +235,15 @@ class _BudgetDialogState extends ConsumerState<_BudgetDialog> {
       ],
     ),
     actions: [
-      TextButton(
+      AppButton(
+        variant: AppButtonVariant.text,
         onPressed: saving ? null : () => Navigator.pop(context),
         child: const Text('Cancel'),
       ),
-      FilledButton(
+      AppButton(
+        variant: AppButtonVariant.primary,
+        compact: true,
+        status: saving ? AppButtonStatus.loading : AppButtonStatus.idle,
         onPressed: saving
             ? null
             : () async {
@@ -297,7 +311,8 @@ class _PickerState extends ConsumerState<Picker> {
                     loading: () =>
                         const Center(child: CircularProgressIndicator()),
                     error: (_, _) => Center(
-                      child: TextButton(
+                      child: AppButton(
+                        variant: AppButtonVariant.text,
                         onPressed: () => ref.invalidate(installed),
                         child: const Text('Retry loading apps'),
                       ),

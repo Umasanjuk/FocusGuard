@@ -121,10 +121,11 @@ class _CheckInState extends ConsumerState<CheckIn> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => Align(
     alignment: Alignment.centerLeft,
-    child: TextButton.icon(
+    child: AppButton(
+      variant: AppButtonVariant.text,
       onPressed: checked ? null : () => record(true),
       icon: Icon(checked ? Icons.check_circle : Icons.today),
-      label: Text(checked ? 'Checked in today' : 'Check in today'),
+      child: Text(checked ? 'Checked in today' : 'Check in today'),
     ),
   );
 }
@@ -202,7 +203,7 @@ class _HeatmapState extends State<Heatmap> {
               border: today
                   ? Border.all(color: colors.primary, width: 2)
                   : null,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(AppDimensions.cell),
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -224,7 +225,7 @@ class _HeatmapState extends State<Heatmap> {
                   color: result == 1
                       ? colors.primary
                       : result == 0
-                      ? colors.tertiary
+                      ? AppColors.of(context).warning
                       : colors.outline,
                   size: 16,
                 ),
@@ -244,7 +245,7 @@ class _HeatmapState extends State<Heatmap> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
           ),
-          IconButton(
+          AppIconButton(
             tooltip: expanded ? 'Show recent week' : 'Show full month',
             onPressed: () => setState(() {
               expanded = !expanded;
@@ -260,7 +261,7 @@ class _HeatmapState extends State<Heatmap> {
         spacing: 6,
         children: [
           for (final option in [false, true])
-            ChoiceChip(
+            AppChip(
               label: Text(option ? 'Discipline' : 'Consistency'),
               selected: goals == option,
               onSelected: (_) => setState(() => goals = option),
@@ -282,7 +283,7 @@ class _HeatmapState extends State<Heatmap> {
       else ...[
         Row(
           children: [
-            IconButton(
+            AppIconButton(
               tooltip: 'Previous month',
               onPressed: () =>
                   setState(() => month = DateTime(first.year, first.month - 1)),
@@ -294,7 +295,7 @@ class _HeatmapState extends State<Heatmap> {
                 textAlign: TextAlign.center,
               ),
             ),
-            IconButton(
+            AppIconButton(
               tooltip: 'Next month',
               onPressed: first.month == now.month && first.year == now.year
                   ? null
@@ -347,11 +348,10 @@ class _HeatmapState extends State<Heatmap> {
             Expanded(
               child: Column(
                 children: [
-                  FittedBox(
-                    child: Text(
-                      '$count',
-                      style: Theme.of(context).textTheme.headlineSmall,
-                    ),
+                  Text(
+                    '$count',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   Text(
                     label,

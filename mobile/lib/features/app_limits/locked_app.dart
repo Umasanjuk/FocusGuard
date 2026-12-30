@@ -103,12 +103,14 @@ class _Actions extends ConsumerStatefulWidget {
 class _ActionsState extends ConsumerState<_Actions> {
   Map<String, Object?>? offer;
   bool busy = false;
+  int? pendingSlot;
   String? error;
   String get pkg => widget.budget.app.packageId;
 
   Future<void> act({bool info = false, int? slot}) async {
     if (busy) return;
     setState(() {
+      pendingSlot = info ? -1 : slot;
       busy = true;
       error = null;
     });
@@ -186,7 +188,11 @@ class _ActionsState extends ConsumerState<_Actions> {
             ),
             space,
             if (available && offer == null)
-              FilledButton(
+              AppButton(
+                variant: AppButtonVariant.primary,
+                status: busy && pendingSlot == null
+                    ? AppButtonStatus.loading
+                    : AppButtonStatus.idle,
                 onPressed: busy ? null : () => act(),
                 child: const Text('Request Extension'),
               ),
@@ -197,7 +203,11 @@ class _ActionsState extends ConsumerState<_Actions> {
               ),
               space,
               for (final option in (offer!['options'] as List<Object?>).indexed)
-                OutlinedButton(
+                AppButton(
+                  variant: AppButtonVariant.outlined,
+                  status: busy && pendingSlot == option.$1 + 1
+                      ? AppButtonStatus.loading
+                      : AppButtonStatus.idle,
                   onPressed: busy ? null : () => act(slot: option.$1 + 1),
                   child: Text(option.$2 as String),
                 ),
@@ -208,10 +218,14 @@ class _ActionsState extends ConsumerState<_Actions> {
                 const Text('0 of 3 lives left. Need this app urgently?'),
               RemoveButton(b),
             ],
-            TextButton.icon(
+            AppButton(
+              variant: AppButtonVariant.outlined,
+              status: busy && pendingSlot == -1
+                  ? AppButtonStatus.loading
+                  : AppButtonStatus.idle,
               onPressed: busy ? null : () => act(info: true),
               icon: const Icon(Icons.info_outline),
-              label: const Text('Open App Info'),
+              child: const Text('Open App Info'),
             ),
           ],
         ),

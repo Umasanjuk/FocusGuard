@@ -78,7 +78,9 @@ class WellbeingCollector(private val host:FocusApplication) {
                 val reference=runCatching {
                     check(Device.usage(host))
                     val manager=host.getSystemService(android.app.usage.UsageStatsManager::class.java)
-                    val raw=manager.queryAndAggregateUsageStats(start,now).values.sumOf { it.totalTimeInForeground }
+                    val buckets=manager.queryAndAggregateUsageStats(start,now)
+                    check(buckets.isNotEmpty())
+                    val raw=buckets.values.sumOf { it.totalTimeInForeground }
                     val events=UsageEventSource(host).read(start-21600000,now,includeDialogs=true,diagnostic=true)
                     val spans=WellbeingTimeline.replay(events,emptyList(),start,now,"","",Device.unlocked(host)).ranges
                     val classifier=WellbeingAppClassifier(host)
@@ -94,6 +96,17 @@ class WellbeingCollector(private val host:FocusApplication) {
                     }
                     buildString {
                         appendLine("Android buckets · ${measure(raw)}")
+                        appendLine("These buckets can overlap or start outside local midnight. They are not Digital Wellbeing totals.")
+                        val bySurface=buckets.values.groupBy { classifier.surface(it.packageName) }
+                        var remaining=raw
+                        for(key in listOf("FocusGuard","Launcher","System UI / IME","Unknown")) {
+                            val ms=bySurface[key].orEmpty().sumOf { it.totalTimeInForeground }
+                            remaining-=ms
+                            appendLine("$key · ${measure(ms)}")
+                        }
+                        appendLine("Settings (eligible) · ${measure(buckets["com.android.settings"]?.totalTimeInForeground ?: 0L)}")
+                        snapshot.third?.let { appendLine("Remaining bucket difference after exclusions vs credited · ${measure(remaining-it)}") }
+                        appendLine("Excluded event spans since midnight")
                         for(key in listOf("FocusGuard","Launcher","System UI / IME","Unknown"))
                             appendLine("$key · ${measure(totals[key] ?: 0)}")
                         appendLine("Top excluded activities")

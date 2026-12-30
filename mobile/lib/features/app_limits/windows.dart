@@ -87,7 +87,7 @@ class _WindowState extends ConsumerState<WindowEditor> {
             ),
           if (end < start)
             const Text('Ends the following morning or afternoon.'),
-          SwitchListTile(
+          AppToggle(
             title: const Text('Enabled'),
             value: enabled,
             onChanged: (v) => setState(() => enabled = v),
@@ -100,7 +100,8 @@ class _WindowState extends ConsumerState<WindowEditor> {
           spacing: 8,
           children: [
             for (int i = 1; i <= 7; i++)
-              FilterChip(
+              AppChip(
+                multiple: true,
                 label: Text(days[i - 1]),
                 selected: selected.contains(i),
                 onSelected: (v) => setState(() {
@@ -127,18 +128,22 @@ class _WindowState extends ConsumerState<WindowEditor> {
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         space,
-        FilledButton(
+        AppButton(
+          variant: AppButtonVariant.primary,
+          status: saving ? AppButtonStatus.loading : AppButtonStatus.idle,
           onPressed: saving ? null : save,
           child: const Text('Save window'),
         ),
         if (widget.rule != null)
-          TextButton(
+          AppButton(
+            variant: AppButtonVariant.destructive,
             onPressed: () async {
               if (await confirm(
                     context,
                     'Delete this window?',
                     'Daily budgets will remain in place.',
                     'Delete',
+                    destructive: true,
                   ) &&
                   context.mounted) {
                 final ok = await commit(

@@ -62,6 +62,7 @@ class FocusApplication : Application() {
         protection.erase()
         diagnostics.clear()
         icons.clear()
+        LocalProfile.erase(this)
         ContactVault.clear()
     }
 

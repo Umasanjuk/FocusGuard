@@ -1,26 +1,10 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'dart:math' as math;
 import 'package:focusguard/shared/widgets/ui.dart';
 
 String reading(int ms) => ms > 0 && ms < 1000 ? '<1 s' : duration(ms ~/ 1000);
 
-List<Color> palette(BuildContext context) =>
-    Theme.of(context).brightness == Brightness.dark
-    ? const [
-        Color(0xffa6d9bc),
-        Color(0xffefcb88),
-        Color(0xff95badb),
-        Color(0xffe3a693),
-        Color(0xffc6aedf),
-        Color(0xff899b96),
-      ]
-    : const [
-        Color(0xff206454),
-        Color(0xffa67727),
-        Color(0xff436f93),
-        Color(0xffb8604c),
-        Color(0xff8266a8),
-        Color(0xff83928d),
-      ];
+List<Color> palette(BuildContext context) => AppColors.of(context).series;
 
 class UsageRing extends StatelessWidget {
   const UsageRing(
@@ -37,29 +21,44 @@ class UsageRing extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     label: description,
     excludeSemantics: true,
-    child: Center(
-      child: RepaintBoundary(
-        child: CustomPaint(
-          painter: RingPainter(
-            parts,
-            palette(context),
-            Theme.of(context).colorScheme.outlineVariant,
-          ),
-          child: SizedBox.square(
-            dimension: diameter,
-            child: Padding(
-              padding: EdgeInsets.all(diameter * .16),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  caption,
-                  style: Theme.of(context).textTheme.titleLarge,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Center(
+          child: RepaintBoundary(
+            child: CustomPaint(
+              painter: RingPainter(
+                parts,
+                palette(context),
+                parts.length > 1
+                    ? AppColors.of(context).surface
+                    : AppColors.of(context).highest,
+              ),
+              child: SizedBox.square(
+                dimension: diameter,
+                child: Padding(
+                  padding: EdgeInsets.all(diameter * .16),
+                  child: MediaQuery.textScalerOf(context).scale(18) > 24
+                      ? null
+                      : Center(
+                          child: Text(
+                            caption,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
                 ),
               ),
             ),
           ),
         ),
-      ),
+        if (MediaQuery.textScalerOf(context).scale(18) > 24)
+          Text(
+            caption,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+      ],
     ),
   );
 }
@@ -81,7 +80,9 @@ class RingPainter extends CustomPainter {
     var angle = -math.pi / 2;
     for (final (i, part) in parts.indexed) {
       final sweep = math.pi * 2 * part.clamp(0, 1);
-      final gap = parts.length > 1 ? math.min(.035, sweep * .12) : 0.0;
+      final gap = parts.length > 1
+          ? math.min(1.5 / (rect.width / 2), sweep * .25)
+          : 0.0;
       canvas.drawArc(
         rect,
         angle + gap / 2,
@@ -95,7 +96,9 @@ class RingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(RingPainter old) =>
-      old.parts != parts || old.track != track;
+      !listEquals(old.parts, parts) ||
+      !listEquals(old.colors, colors) ||
+      old.track != track;
 }
 
 class ActivityPlot extends StatelessWidget {

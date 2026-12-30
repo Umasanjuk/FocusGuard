@@ -50,6 +50,11 @@ class WellbeingCoverageTest {
             240000,300000,"app","",true)
         assertEquals(listOf(Slice("app",240000,300000)),result.ranges)
     }
+    @Test fun partialDayCoverageExcludesMergedMissingIntervals(){
+        val day=Span(100,1100)
+        val gaps=listOf(Span(650,1200),Span(0,200),Span(400,700))
+        assertEquals(200L,WellbeingCoverage.covered(day,gaps))
+    }
     @Test fun savedForegroundSurvivesMissingResume(){
         assertEquals("app",WellbeingTimeline.replay(emptyList(),emptyList(),1,20000,"app","",true).foreground)
         assertTrue(WellbeingTimeline.replay(emptyList(),emptyList(),1,20000,"app","",false).ranges.isEmpty())

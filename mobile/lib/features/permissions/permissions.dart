@@ -25,7 +25,9 @@ class Permissions extends ConsumerWidget {
           children: [
             Icon(
               ready ? Icons.check_circle : Icons.circle_outlined,
-              color: Theme.of(context).colorScheme.primary,
+              color: ready
+                  ? AppColors.of(context).success
+                  : AppColors.of(context).muted,
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -41,7 +43,8 @@ class Permissions extends ConsumerWidget {
         smallSpace,
         Align(
           alignment: Alignment.centerLeft,
-          child: TextButton(
+          child: AppButton(
+            variant: AppButtonVariant.text,
             onPressed: () async {
               if (!ready &&
                   (key == 'usage' || key == 'access' || key == 'battery')) {
@@ -70,7 +73,7 @@ class Permissions extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Protection setup'),
         actions: [
-          IconButton(
+          AppIconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Check access',
             onPressed: () => ref.invalidate(today),
@@ -111,7 +114,7 @@ class Permissions extends ConsumerWidget {
           optional: true,
         ),
         Sheet([
-          SwitchListTile(
+          AppToggle(
             contentPadding: EdgeInsets.zero,
             title: const Text('Ongoing protection notification'),
             value: monitor?.ongoing == true,
@@ -149,7 +152,8 @@ class Permissions extends ConsumerWidget {
             const Text(
               "App battery usage → Unrestricted, or Battery → Background power consumption management → Don't restrict background power usage.",
             ),
-            TextButton(
+            AppButton(
+              variant: AppButtonVariant.text,
               onPressed: () =>
                   commit(context, ref, (a) => a.openSetting('details')),
               child: const Text('Open app settings'),
@@ -157,7 +161,8 @@ class Permissions extends ConsumerWidget {
             const Text(
               'Allow Autostart. If the shortcut opens App info, search Settings or iManager for Autostart.',
             ),
-            TextButton(
+            AppButton(
+              variant: AppButtonVariant.secondary,
               onPressed: () =>
                   commit(context, ref, (a) => a.openSetting('autostart')),
               child: const Text('Review Autostart'),
@@ -185,7 +190,8 @@ class Permissions extends ConsumerWidget {
           const Text(
             'If unavailable, review background battery settings instead. Android does not let FocusGuard verify this setting.',
           ),
-          TextButton(
+          AppButton(
+            variant: AppButtonVariant.text,
             onPressed: monitor == null || monitor.reviewed
                 ? null
                 : () => commit(
@@ -217,11 +223,13 @@ class Permissions extends ConsumerWidget {
               'Last error · ${monitor.lastError.isEmpty ? "None" : monitor.lastError}',
             ),
             if (monitor.errorTime > 0) Text(when(monitor.errorTime)),
-            TextButton(
+            AppButton(
+              variant: AppButtonVariant.text,
               onPressed: () => ref.invalidate(today),
               child: const Text('Refresh status'),
             ),
-            OutlinedButton(
+            AppButton(
+              variant: AppButtonVariant.secondary,
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const UsageDiagnostics(),
@@ -232,7 +240,8 @@ class Permissions extends ConsumerWidget {
           ]),
           space,
         ],
-        FilledButton(
+        AppButton(
+          variant: AppButtonVariant.primary,
           onPressed: monitor?.reviewed == true ? () => context.go('/') : null,
           child: const Text('Continue to Today'),
         ),

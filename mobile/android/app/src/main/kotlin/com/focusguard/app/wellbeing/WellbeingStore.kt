@@ -116,11 +116,13 @@ class WellbeingStore(private val db: SQLiteDatabase) {
     fun sent(day:String,kind:String)=exec("UPDATE wellbeing_reminders SET sent_at_ms=? WHERE usage_date=? AND kind=?",
         System.currentTimeMillis(),day,kind)
 
-    fun parity(day:String):Pair<String,List<com.focusguard.app.domain.Span>> {
+    fun parity(day:String):Triple<String,List<com.focusguard.app.domain.Span>,Long?> {
         val cp=checkpoint() ?: error("Tracking unavailable")
+        var credited:Long?=null
         val summary=db.rawQuery("SELECT coverage,total_ms FROM wellbeing_days WHERE usage_date=? AND user_id=?",
             arrayOf(day,cp.user)).use { c ->
-            if(c.moveToFirst()) "${c.getString(0)} · credited ${measure(c.getLong(1))}" else "UNKNOWN"
+            if(c.moveToFirst()) credited=c.getLong(1)
+            if(credited!=null) "${c.getString(0)} · credited ${measure(c.getLong(1))}" else "UNKNOWN"
         }
         var shield=0L
         var blocked=0L
@@ -132,10 +134,10 @@ class WellbeingStore(private val db: SQLiteDatabase) {
                 if(c.getString(2)=="SHIELD") shield+=span.end-span.start else blocked+=span.end-span.start
             }
         } }
-        return """$summary
+        return Triple("""$summary
 Shielded ${cp.shield.isNotEmpty()} · interactive ${cp.awake}
 SHIELD ${measure(shield)}
-BLOCKED ${measure(blocked)}""" to protected
+BLOCKED ${measure(blocked)}""",protected,credited)
     }
 
     fun prepare(b:Batch) {
@@ -216,6 +218,30 @@ BLOCKED ${measure(blocked)}""" to protected
         }
     }
 
+    private fun refreshPartialCoverage(user:String,from:Long,through:Long) {
+        val days=db.rawQuery("""SELECT usage_date,day_start_ms,day_end_ms FROM wellbeing_days
+            WHERE user_id=? AND coverage='PARTIAL' AND day_start_ms<? AND day_end_ms>?""",
+            arrayOf(user,through.toString(),from.toString())).use { c ->
+            buildList { while(c.moveToNext()) add(Triple(c.getString(0),c.getLong(1),c.getLong(2))) }
+        }
+        for((date,start,end) in days) {
+            val coveredThrough=minOf(end,through)
+            if(coveredThrough<=start) continue
+            val gaps=db.rawQuery("""SELECT start_ms,coalesce(end_ms,?) FROM wellbeing_gaps
+                WHERE user_id=? AND start_ms<? AND coalesce(end_ms,?)>? ORDER BY start_ms""",
+                arrayOf(coveredThrough.toString(),user,coveredThrough.toString(),
+                    coveredThrough.toString(),start.toString())).use { c ->
+                buildList {
+                    while(c.moveToNext())
+                        add(com.focusguard.app.domain.Span(c.getLong(0),c.getLong(1)))
+                }
+            }
+            val covered=WellbeingCoverage.covered(com.focusguard.app.domain.Span(start,coveredThrough),gaps)
+            exec("UPDATE wellbeing_days SET covered_ms=? WHERE user_id=? AND usage_date=? AND coverage='PARTIAL'",
+                covered,user,date)
+        }
+    }
+
     fun finish(b:Batch) {
         val n=b.next
         val zone=ZoneId.of(n.zone)
@@ -228,6 +254,7 @@ BLOCKED ${measure(blocked)}""" to protected
         exec("""UPDATE wellbeing_days SET covered_ms=min(day_end_ms,?)-day_start_ms,
             coverage=CASE WHEN day_end_ms<=? THEN 'COMPLETE' ELSE 'OPEN' END
             WHERE coverage='OPEN' AND day_start_ms<=?""",n.wall,n.wall,n.wall)
+        refreshPartialCoverage(n.user,b.start,n.wall)
         exec("""INSERT OR REPLACE INTO wellbeing_tracking_state(singleton,last_reconciled_ms,last_committed_ms,
              last_elapsed_ms,boot_count,active_package,shielded,screen_interactive,timezone,session_start_ms,
              last_error_ms,last_error_code) VALUES(1,?,?,?,?,?,?,?,?,?,?,?)""",n.wall,n.wall,n.elapsed,n.boot,

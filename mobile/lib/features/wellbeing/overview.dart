@@ -1,3 +1,4 @@
+import '../profile/personal.dart';
 import 'progress_view.dart';
 import 'achievements.dart';
 import 'goal_editor.dart';
@@ -44,6 +45,7 @@ class TodayOverview extends ConsumerWidget {
           offer: r.progress.offer,
           keep: action == 'Keep current',
         );
+        if (action == 'Accept') AppHaptics.confirm();
       } else {
         await Navigator.push<bool>(
           context,
@@ -66,7 +68,9 @@ class TodayOverview extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final data = ref.watch(reports(Period.today));
+    final local=ref.watch(personal).valueOrNull;
+ final name=local?.name(state.profile!)??state.profile?.fullName;
+ final data = ref.watch(reports(Period.today));
     final r = data.valueOrNull;
     if (r == null) {
       return Text(
@@ -90,21 +94,46 @@ class TodayOverview extends ConsumerWidget {
           ),
           space,
           CheckIn(r.progress, () => ref.invalidate(reports)),
-          CelebrationQueue(r.progress),
+          CelebrationQueue(r.progress,name:name),
           space,
-          Text(motivation(r)),
-          if (r.progress.offer case final offer?) ...[
-            Text(
-              'Suggested goal · ${offer['suggested_minutes']} min based on a ${offer['baseline_minutes']} min median',
+          Text(
+            name==null?motivation(r):'$name · ${motivation(r)}',
+            style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+              color: r.partial
+                  ? AppColors.of(context).warning
+                  : (delta ?? 0) > 0
+                  ? AppColors.of(context).accentStrong
+                  : AppColors.of(context).textSecondary,
             ),
-            Wrap(
-              children: [
-                for (final action in ['Accept', 'Modify', 'Keep current'])
-                  TextButton(
-                    onPressed: () => edit(context, ref, r, action),
-                    child: Text(action),
+          ),
+          if (r.progress.offer case final offer?) ...[
+            smallSpace,
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.of(context).raised,
+                borderRadius: BorderRadius.circular(AppDimensions.compactCard),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Suggested goal · ${offer['suggested_minutes']} min based on a ${offer['baseline_minutes']} min median',
                   ),
-              ],
+                  Wrap(
+                    children: [
+                      for (final action in ['Accept', 'Modify', 'Keep current'])
+                        AppButton(
+                          variant: action == 'Accept'
+                              ? AppButtonVariant.secondary
+                              : AppButtonVariant.text,
+                          onPressed: () => edit(context, ref, r, action),
+                          child: Text(action),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
           if (r.partial)
@@ -135,7 +164,8 @@ class TodayOverview extends ConsumerWidget {
           ],
           if (r.tomorrow != null)
             Text('Tomorrow · ${reading(r.tomorrow! * 60000)}'),
-          TextButton(
+          AppButton(
+            variant: AppButtonVariant.text,
             onPressed: () => edit(context, ref, r),
             child: Text(goal == null ? 'Set a daily goal' : 'Edit daily goal'),
           ),
@@ -147,7 +177,8 @@ class TodayOverview extends ConsumerWidget {
           Text(
             'Most used · ${r.apps.isEmpty ? 'No use recorded' : '${r.apps.first.label} · ${reading(r.apps.first.ms)}'}',
           ),
-          Text('Blocked now · $blocked selected apps'),
+          const Text('Excludes FocusGuard and the Home screen.'),
+ Text('Blocked now · $blocked selected apps'),
           smallSpace,
           Text(
             delta == null

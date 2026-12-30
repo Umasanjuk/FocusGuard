@@ -21,12 +21,14 @@ class InterruptionPanel extends ConsumerWidget {
       ),
       Text('Notifications · ${s.notifications}'),
       if (s.contact)
-        FilledButton.icon(
+        AppButton(
+          variant: AppButtonVariant.success,
           icon: const Icon(Icons.phone_outlined),
-          label: const Text('Call Parents'),
+          child: const Text('Call Parents'),
           onPressed: () => _attempt(context, controller.platform.dial),
         ),
-      TextButton(
+      AppButton(
+        variant: AppButtonVariant.text,
         onPressed: () => Navigator.push(
           context,
           MaterialPageRoute<void>(
@@ -79,11 +81,14 @@ class InterruptionSetup extends ConsumerWidget {
             'Choose one number. FocusGuard stores an encrypted copy only on this device. Call Parents opens your dialer for you to confirm. This does not star the contact or change DND.',
           ),
           actions: [
-            TextButton(
+            AppButton(
+              variant: AppButtonVariant.text,
               onPressed: () => Navigator.pop(c, false),
               child: const Text('Cancel'),
             ),
-            FilledButton(
+            AppButton(
+              variant: AppButtonVariant.primary,
+              compact: true,
               onPressed: () => Navigator.pop(c, true),
               child: const Text('Agree and choose'),
             ),
@@ -124,14 +129,14 @@ class InterruptionSetup extends ConsumerWidget {
             Sheet([
               Text('FocusGuard DND · ${s.dnd}'),
               if (s.sdk >= 29) ...[
-                SwitchListTile(
+                AppToggle(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Use DND during focus periods'),
                   value: s.enabled,
                   onChanged: (v) =>
                       controller.effects(enabled: v, repeat: s.repeat),
                 ),
-                SwitchListTile(
+                AppToggle(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Allow repeat callers'),
                   value: s.repeat,
@@ -139,7 +144,8 @@ class InterruptionSetup extends ConsumerWidget {
                       controller.effects(enabled: s.enabled, repeat: v),
                 ),
                 if (s.fields['policyAccess'] != true)
-                  OutlinedButton(
+                  AppButton(
+                    variant: AppButtonVariant.outlined,
                     onPressed: () => settings('policy'),
                     child: const Text('Open DND access'),
                   ),
@@ -155,25 +161,29 @@ class InterruptionSetup extends ConsumerWidget {
             space,
             Sheet([
               Text(s.contact ? 'Parents · saved locally' : 'Emergency Contact'),
-              OutlinedButton(
+              AppButton(
+                variant: AppButtonVariant.outlined,
                 onPressed: choose,
                 child: Text(
                   s.contact ? 'Replace contact' : 'Choose phone number',
                 ),
               ),
               if (s.contact)
-                TextButton(
+                AppButton(
+                  variant: AppButtonVariant.destructive,
                   onPressed: () => controller.effects(clear: true),
                   child: const Text('Remove shortcut'),
                 ),
             ]),
             space,
-            OutlinedButton(
+            AppButton(
+              variant: AppButtonVariant.outlined,
               onPressed: () => settings('notifications'),
               child: const Text('Session notifications'),
             ),
             if (s.sdk >= 36)
-              TextButton(
+              AppButton(
+                variant: AppButtonVariant.text,
                 onPressed: () => settings('promotion'),
                 child: Text(
                   s.fields['promotion'] == true
@@ -181,15 +191,18 @@ class InterruptionSetup extends ConsumerWidget {
                       : 'Review Live Update access',
                 ),
               ),
-            OutlinedButton(
+            AppButton(
+              variant: AppButtonVariant.outlined,
               onPressed: () => settings('usage'),
               child: const Text('Usage access'),
             ),
-            OutlinedButton(
+            AppButton(
+              variant: AppButtonVariant.outlined,
               onPressed: () => settings('access'),
               child: const Text('Accessibility settings'),
             ),
-            OutlinedButton(
+            AppButton(
+              variant: AppButtonVariant.outlined,
               onPressed: () => settings('overlay'),
               child: const Text('Display over other apps'),
             ),

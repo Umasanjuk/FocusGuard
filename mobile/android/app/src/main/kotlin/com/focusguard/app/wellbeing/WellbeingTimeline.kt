@@ -110,6 +110,10 @@ object WellbeingCoverage {
     fun cutoff(now: Long, zone: ZoneId) = minOf(now-72*3600000L,
         Instant.ofEpochMilli(now).atZone(zone).toLocalDate().minusDays(3).atStartOfDay(zone).toInstant().toEpochMilli())
     fun confirmed(ms: Long) = ms>=1000L
+    fun covered(span: Span, gaps: List<Span>): Long {
+        if (span.end <= span.start) return 0L
+        return span.gaps(gaps.sortedBy { it.start }).sumOf { it.end-it.start }
+    }
     fun label(pkg: String, label: String?) = label?.trim()?.takeIf { it.isNotBlank() } ?: pkg
     fun surface(pkg:String,own:String,home:Set<String>,ime:String):String? = when {
         pkg.isBlank() -> "Unknown"

@@ -47,11 +47,13 @@ class MainActivity : FlutterActivity() {
         if (route(intent) != null) channel?.invokeMethod("studyRoute", null)
     }
 
+    private val photos by lazy { ProfilePhotos(this) }
     private var picker: MethodChannel.Result? = null
 
     @Deprecated("FlutterActivity forwards activity results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == ProfilePhotos.REQUEST) return photos.complete(resultCode, data)
         if (requestCode == 4232) {
             val callback = phoneResult ?: return
             phoneResult = null
@@ -97,6 +99,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "profilePhoto") return photos.pick(call.arguments == true, result)
         if (call.method == "celebrationClear") {
             return result.success(hasWindowFocus() && Device.unlocked(this) &&
                 !com.focusguard.app.overlay.LockOverlayManager.hasOverlay())
@@ -163,6 +166,7 @@ class MainActivity : FlutterActivity() {
         app.worker.post {
             val reply = runCatching {
                 when (call.method) {
+                    "displayProfile" -> LocalProfile.access(app, call)
                     "zone" -> java.time.ZoneId.systemDefault().id
                     "session" -> app.getSharedPreferences("cloud", MODE_PRIVATE)
                         .getString("session", null)?.let { ContactVault.session(it, false) }

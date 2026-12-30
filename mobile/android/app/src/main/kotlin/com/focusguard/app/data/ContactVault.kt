@@ -17,7 +17,9 @@ object ContactVault {
     private const val SESSION = "focusguard.cloud.v1"
     private const val DIAL = "focusguard.dial.v1"
     fun dial(value: String, seal: Boolean) = crypt(listOf(value), seal, DIAL).single()
-    fun clear() { store().apply { deleteEntry(ALIAS); deleteEntry(SESSION); deleteEntry(DIAL) } }
+    private const val PROFILE = "focusguard.display.v1"
+    fun display(value:String, seal:Boolean) = crypt(listOf(value), seal, PROFILE).single()
+    fun clear() { store().apply { deleteEntry(ALIAS); deleteEntry(SESSION); deleteEntry(DIAL); deleteEntry(PROFILE) } }
 
     fun session(value: String, seal: Boolean) = crypt(listOf(value), seal, SESSION).single()
 

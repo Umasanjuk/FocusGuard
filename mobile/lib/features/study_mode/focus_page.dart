@@ -14,6 +14,7 @@ class FocusPage extends ConsumerStatefulWidget {
 }
 
 class _FocusPageState extends ConsumerState<FocusPage> {
+  String? _activeSession;
   final rng = Random.secure();
   final subject = TextEditingController(text: 'Physics');
   final duration = TextEditingController(text: '25');
@@ -53,7 +54,8 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                         .when(
                           loading: () =>
                               const Center(child: CircularProgressIndicator()),
-                          error: (_, _) => TextButton(
+                          error: (_, _) => AppButton(
+                            variant: AppButtonVariant.text,
                             onPressed: () => ref.invalidate(installed),
                             child: const Text('Retry'),
                           ),
@@ -79,7 +81,8 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                           ),
                         ),
                   ),
-                  FilledButton(
+                  AppButton(
+                    variant: AppButtonVariant.primary,
                     onPressed: () => Navigator.pop(context, selected),
                     child: const Text('Save selection'),
                   ),
@@ -131,11 +134,14 @@ class _FocusPageState extends ConsumerState<FocusPage> {
           ),
         ),
         actions: [
-          TextButton(
+          AppButton(
+            variant: AppButtonVariant.text,
             onPressed: () => Navigator.pop(c, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          AppButton(
+            variant: AppButtonVariant.primary,
+            compact: true,
             onPressed: () => Navigator.pop(c, true),
             child: const Text('Start'),
           ),
@@ -143,6 +149,7 @@ class _FocusPageState extends ConsumerState<FocusPage> {
       ),
     );
     if (!mounted || proceed != true) return;
+    AppHaptics.confirm();
     await controller.begin(
       StudyPlan(
         subject: subject.text.trim(),
@@ -165,6 +172,20 @@ class _FocusPageState extends ConsumerState<FocusPage> {
       listenable: c,
       builder: (context, _) {
         final s = c.display;
+        if (s != null &&
+            s.id == _activeSession &&
+            s.status == StudyStatus.completed &&
+            s.verified) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                ModalRoute.of(context)?.isCurrent == true &&
+                WidgetsBinding.instance.lifecycleState ==
+                    AppLifecycleState.resumed) {
+              AppHaptics.complete();
+            }
+          });
+        }
+        _activeSession = s?.active == true ? s?.id : null;
         final theme = Theme.of(context);
         final mode = s?.plan.scene ?? scene;
         final state = s == null
@@ -206,7 +227,8 @@ class _FocusPageState extends ConsumerState<FocusPage> {
           space,
           if (c.error != null) ...[
             Text(c.error!),
-            OutlinedButton(
+            AppButton(
+              variant: AppButtonVariant.outlined,
               onPressed: () => c.run(c.restore),
               child: const Text('Retry checkpoint'),
             ),
@@ -216,7 +238,8 @@ class _FocusPageState extends ConsumerState<FocusPage> {
               alignment: WrapAlignment.center,
               spacing: 8,
               children: [
-                OutlinedButton(
+                AppButton(
+                  variant: AppButtonVariant.secondary,
                   onPressed: () async {
                     final picked = await showModalBottomSheet<String>(
                       context: context,
@@ -276,7 +299,8 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                   },
                   child: const Text('Choose scene'),
                 ),
-                TextButton.icon(
+                AppButton(
+                  variant: AppButtonVariant.secondary,
                   onPressed: () => setState(
                     () => scene = surprise(
                       scene,
@@ -286,7 +310,7 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                     ),
                   ),
                   icon: const Icon(Icons.shuffle),
-                  label: const Text('Surprise Me'),
+                  child: const Text('Surprise Me'),
                 ),
               ],
             ),
@@ -304,7 +328,7 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                     'Exam Prep': (90, 1, 15),
                     'Custom': (25, 1, 5),
                   }.entries)
-                    ChoiceChip(
+                    AppChip(
                       label: Text(entry.key),
                       selected: preset == entry.key,
                       onSelected: (_) => setState(() {
@@ -323,7 +347,7 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                 spacing: 6,
                 children: [
                   for (final value in [15, 25, 50, 90])
-                    ChoiceChip(
+                    AppChip(
                       label: Text('$value'),
                       selected: !custom && duration.text == '$value',
                       onSelected: (_) => setState(() {
@@ -331,7 +355,7 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                         custom = false;
                       }),
                     ),
-                  ChoiceChip(
+                  AppChip(
                     label: const Text('Other'),
                     selected: custom,
                     onSelected: (_) => setState(() => custom = true),
@@ -371,7 +395,7 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                 spacing: 6,
                 children: [
                   for (final tag in ['Physics', 'Math', 'Coding', 'Revision'])
-                    ActionChip(
+                    AppChip.action(
                       label: Text(tag),
                       onPressed: () => subject.text = tag,
                     ),
@@ -379,7 +403,8 @@ class _FocusPageState extends ConsumerState<FocusPage> {
               ),
               space,
               if (c.platform is AndroidFocusInterruptionController)
-                OutlinedButton(
+                AppButton(
+                  variant: AppButtonVariant.secondary,
                   onPressed: selectApps,
                   child: Text('Study Apps · ${apps.length} of 5'),
                 ),
@@ -398,7 +423,9 @@ class _FocusPageState extends ConsumerState<FocusPage> {
               ),
             ]),
             space,
-            FilledButton(
+            AppButton(
+              variant: AppButtonVariant.primary,
+              status: c.busy ? AppButtonStatus.loading : AppButtonStatus.idle,
               onPressed: c.busy || c.store == null ? null : () => begin(c),
               child: const Text('Begin focus'),
             ),
@@ -409,7 +436,13 @@ class _FocusPageState extends ConsumerState<FocusPage> {
             ),
             Text(
               _clock(s.remaining),
-              style: theme.textTheme.displaySmall,
+              style: theme.textTheme.displaySmall!.copyWith(
+                fontSize:
+                    MediaQuery.textScalerOf(context).scale(44) >
+                        MediaQuery.sizeOf(context).width / 5
+                    ? 32
+                    : 44,
+              ),
               textAlign: TextAlign.center,
             ),
             space,
@@ -455,7 +488,8 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                   ),
                   if (q['selected_option'] == null)
                     for (final key in ['a', 'b', 'c', 'd'])
-                      OutlinedButton(
+                      AppButton(
+                        variant: AppButtonVariant.outlined,
                         onPressed: c.busy
                             ? null
                             : () =>
@@ -474,7 +508,11 @@ class _FocusPageState extends ConsumerState<FocusPage> {
               ],
             ],
             space,
-            FilledButton(onPressed: c.reset, child: const Text('New session')),
+            AppButton(
+              variant: AppButtonVariant.primary,
+              onPressed: c.reset,
+              child: const Text('New session'),
+            ),
           ],
         ]);
       },
@@ -496,13 +534,13 @@ class _Counter extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     children: [
       Expanded(child: Text(label)),
-      IconButton(
+      AppIconButton(
         tooltip: 'Decrease $label',
         onPressed: n > min ? () => change(n - 1) : null,
         icon: const Icon(Icons.remove),
       ),
       Text('$n'),
-      IconButton(
+      AppIconButton(
         tooltip: 'Increase $label',
         onPressed: n < max ? () => change(n + 1) : null,
         icon: const Icon(Icons.add),

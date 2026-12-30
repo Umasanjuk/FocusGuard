@@ -57,7 +57,10 @@ class _GoalEditorState extends State<GoalEditor> {
           'quiet_end_minute': end,
         },
       );
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) {
+        AppHaptics.confirm();
+        Navigator.pop(context, true);
+      }
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -131,7 +134,7 @@ class _GoalEditorState extends State<GoalEditor> {
           const Text(
             'Only listed study companions used during verified, completed focus periods qualify. Breaks count normally.',
           ),
-          SwitchListTile(
+          AppToggle(
             title: const Text('Weekly suggestions'),
             value: adaptive,
             onChanged: (v) => setState(() => adaptive = v),
@@ -143,7 +146,7 @@ class _GoalEditorState extends State<GoalEditor> {
               keyboardType: TextInputType.number,
               onChanged: (v) => floor = v,
             ),
-          SwitchListTile(
+          AppToggle(
             title: const Text('Gentle reminders'),
             value: reminders,
             onChanged: (v) => setState(() => reminders = v),
@@ -152,13 +155,14 @@ class _GoalEditorState extends State<GoalEditor> {
             const Text(
               'Requires notifications. Silent during Study Mode and Do Not Disturb.',
             ),
-            SwitchListTile(
+            AppToggle(
               title: const Text('Allow two per day'),
               value: cap == 2,
               onChanged: (v) => setState(() => cap = v ? 2 : 1),
             ),
             for (final isStart in [true, false])
-              TextButton(
+              AppButton(
+                variant: AppButtonVariant.text,
                 onPressed: () async {
                   final n = isStart ? start : end;
                   final time = await showTimePicker(
@@ -182,7 +186,9 @@ class _GoalEditorState extends State<GoalEditor> {
               ),
           ],
           if (error != null) Text(error!),
-          FilledButton(
+          AppButton(
+            variant: AppButtonVariant.primary,
+            status: saving ? AppButtonStatus.loading : AppButtonStatus.idle,
             onPressed: saving ? null : save,
             child: const Text('Save goal'),
           ),

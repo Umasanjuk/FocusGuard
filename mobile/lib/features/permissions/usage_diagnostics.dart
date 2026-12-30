@@ -15,7 +15,7 @@ class _UsageDiagnosticsState extends ConsumerState<UsageDiagnostics> {
   late Future<String?> parity = protectionBridge.parity();
   String? selected;
   String? report;
-  bool busy = false;
+  bool busy = false, reconciling = false;
   String? problem;
 
   @override
@@ -32,6 +32,7 @@ class _UsageDiagnosticsState extends ConsumerState<UsageDiagnostics> {
     if (busy) return;
     setState(() {
       selected = pkg;
+      reconciling = reconcile;
       busy = true;
       report = null;
       problem = null;
@@ -72,7 +73,8 @@ class _UsageDiagnosticsState extends ConsumerState<UsageDiagnostics> {
             builder: (_, s) =>
                 Text(s.data ?? (s.hasError ? 'Unavailable' : 'Checking…')),
           ),
-          TextButton(
+          AppButton(
+            variant: AppButtonVariant.text,
             onPressed: () => setState(() => parity = protectionBridge.parity()),
             child: const Text('Refresh parity'),
           ),
@@ -107,15 +109,24 @@ class _UsageDiagnosticsState extends ConsumerState<UsageDiagnostics> {
           if (report != null && pkg == selected)
             Sheet([SelectableText(report!)]),
           space,
-          FilledButton(
+          AppButton(
+            variant: AppButtonVariant.primary,
+            status: busy && !reconciling
+                ? AppButtonStatus.loading
+                : AppButtonStatus.idle,
             onPressed: busy ? null : () => load(pkg),
             child: const Text('Refresh breakdown'),
           ),
-          OutlinedButton(
+          AppButton(
+            variant: AppButtonVariant.outlined,
+            status: busy && reconciling
+                ? AppButtonStatus.loading
+                : AppButtonStatus.idle,
             onPressed: busy ? null : () => load(pkg, reconcile: true),
             child: const Text("Reconcile today's usage"),
           ),
-          TextButton.icon(
+          AppButton(
+            variant: AppButtonVariant.text,
             icon: const Icon(Icons.copy),
             onPressed: report == null || pkg != selected
                 ? null
@@ -129,7 +140,7 @@ class _UsageDiagnosticsState extends ConsumerState<UsageDiagnostics> {
                       );
                     }
                   },
-            label: const Text('Copy diagnostic report'),
+            child: const Text('Copy diagnostic report'),
           ),
           const Text(
             'Reports stay on this device. Copying places package names and times on the system clipboard.',

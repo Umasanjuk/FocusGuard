@@ -1,3 +1,5 @@
+import '../profile/personal.dart';
+import '../profile/profile_view.dart';
 import '../wellbeing/overview.dart';
 import '../wellbeing/achievements.dart';
 import '../wellbeing/visual_analytics.dart';
@@ -62,7 +64,8 @@ class _HomeState extends ConsumerState<Home> {
                   })
                 else
                   Text(c.busy ? 'Checking your session…' : 'No active session'),
-                TextButton(
+                AppButton(
+                  variant: AppButtonVariant.text,
                   onPressed: () => Navigator.pop(sheet),
                   child: const Text('Return to Study'),
                 ),
@@ -85,73 +88,9 @@ class _HomeState extends ConsumerState<Home> {
     final s = widget.state;
     ref.watch(focusController);
     return Scaffold(
-      bottomNavigationBar: Material(
-        color: Theme.of(context).colorScheme.surfaceContainer,
-        child: SafeArea(
-          top: false,
-          child: Row(
-            children: [
-              for (final (index, item) in const [
-                (Icons.wb_twilight_outlined, 'Today'),
-                (Icons.timelapse_rounded, 'Focus'),
-                (Icons.tune, 'Limits'),
-                (Icons.bar_chart_rounded, 'Insights'),
-                (Icons.person_outline, 'Profile'),
-              ].indexed)
-                Expanded(
-                  child: Semantics(
-                    selected: index == tab,
-                    button: true,
-                    child: InkWell(
-                      onTap: () => setState(() => tab = index),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 10,
-                          horizontal: 3,
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            AnimatedContainer(
-                              duration: motion(context, 180),
-                              width: 54,
-                              height: 32,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(20),
-                                color: index == tab
-                                    ? Theme.of(
-                                        context,
-                                      ).colorScheme.secondaryContainer
-                                    : Colors.transparent,
-                              ),
-                              child: Icon(
-                                item.$1,
-                                color: index == tab
-                                    ? Theme.of(
-                                        context,
-                                      ).colorScheme.onSecondaryContainer
-                                    : null,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                item.$2,
-                                softWrap: false,
-                                maxLines: 1,
-                                style: Theme.of(context).textTheme.labelMedium,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
+      bottomNavigationBar: AppNavigationBar(
+        index: tab,
+        onSelect: (index) => setState(() => tab = index),
       ),
       body: RefreshIndicator(
         onRefresh: () async {
@@ -161,7 +100,7 @@ class _HomeState extends ConsumerState<Home> {
           await ref.read(today.future);
         },
         child: AnimatedSwitcher(
-          duration: motion(context, 240),
+          duration: motion(context, AppMotion.page),
           child: KeyedSubtree(
             key: ValueKey(tab),
             child: [
@@ -178,13 +117,14 @@ class _HomeState extends ConsumerState<Home> {
   }
 }
 
-class Dashboard extends StatelessWidget {
+class Dashboard extends ConsumerWidget {
   const Dashboard(this.s, this.openLimits, {super.key});
   final Overview s;
   final VoidCallback openLimits;
   @override
-  Widget build(BuildContext context) {
-    final first = s.profile!.fullName.trim().split(RegExp(r'\s+')).first;
+  Widget build(BuildContext context, WidgetRef ref) {
+ final local=ref.watch(personal).valueOrNull;
+ final first=local?.name(s.profile!)??s.profile!.fullName.trim().split(RegExp(r'\s+')).first;
     return Body([
       Heading(
         'FocusGuard    /    ${MaterialLocalizations.of(context).formatShortDate(DateTime.parse(s.day))}',
@@ -209,7 +149,7 @@ class Dashboard extends StatelessWidget {
             ),
           ),
           if (s.budgets.isNotEmpty)
-            IconButton(
+            AppIconButton(
               tooltip: 'Add an app',
               icon: const Icon(Icons.add_circle_outline),
               onPressed: () => context.push('/picker'),
@@ -221,14 +161,16 @@ class Dashboard extends StatelessWidget {
         Sheet([
           const Text('Start with one app you often open without thinking.'),
           space,
-          FilledButton(
+          AppButton(
+            variant: AppButtonVariant.primary,
             onPressed: () => context.push('/picker'),
             child: const Text('Choose an app'),
           ),
         ]),
       for (final b in s.budgets) BudgetCard(b, s.quizMode),
       if (s.budgets.isNotEmpty)
-        OutlinedButton(
+        AppButton(
+          variant: AppButtonVariant.secondary,
           onPressed: openLimits,
           child: const Text('Manage limits'),
         ),
@@ -256,11 +198,15 @@ class ProfilePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = s.profile!;
+ final info=ref.watch(personal);
+ final local=info.valueOrNull;
     final w = s.wellness;
     Future<void> wellness(Wellness update) =>
         commit(context, ref, (a) => a.setWellness(update));
     return Body([
-      Heading('Private profile', p.fullName),
+      Heading('Private profile', local?.name(p)??p.fullName),
+ if(local!=null) ProfileDetails(p,local),
+ if(info.hasError)AppButton(variant:AppButtonVariant.outlined,onPressed:()=>ref.invalidate(personal),child:const Text('Retry loading personal information')),
       const GalleryLink(),
       ListTile(
         leading: const Icon(Icons.shield_outlined),
@@ -272,13 +218,13 @@ class ProfilePage extends ConsumerWidget {
         leading: const Icon(Icons.cloud_outlined),
         title: const Text('Account & cloud sync'),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute<void>(builder: (_) => const CloudPage()),
-        ),
+        onTap: () async {
+ await Navigator.push(context,MaterialPageRoute<void>(builder: (_) => const CloudPage()));
+ if(context.mounted)ref.invalidate(personal);
+ },
       ),
       Sheet([
-        Text(p.email),
+        Text('Signup email · ${p.email}'),
         Text(p.phone),
         space,
         Text(
@@ -294,7 +240,7 @@ class ProfilePage extends ConsumerWidget {
       space,
       if (!s.quizMode) ...[
         Sheet([
-          SwitchListTile(
+          AppToggle(
             contentPadding: EdgeInsets.zero,
             title: const Text('20-20-20 reminders'),
             subtitle: const Text(
@@ -334,7 +280,8 @@ class ProfilePage extends ConsumerWidget {
             },
           ),
           if (w.startMinute != null)
-            TextButton(
+            AppButton(
+              variant: AppButtonVariant.text,
               onPressed: () => wellness(Wellness(remind: w.remind)),
               child: const Text('Turn off bedtime'),
             ),
@@ -345,7 +292,8 @@ class ProfilePage extends ConsumerWidget {
         ]),
         space,
       ],
-      OutlinedButton(
+      AppButton(
+        variant: AppButtonVariant.outlined,
         onPressed: () => context.push('/setup'),
         child: const Text('Protection setup'),
       ),
@@ -354,22 +302,21 @@ class ProfilePage extends ConsumerWidget {
         'Sync shares your profile, rules, usage and answers with your linked account. Erasing local data leaves cloud records intact.',
       ),
       space,
-      TextButton(
+      AppButton(
+        variant: AppButtonVariant.destructive,
         onPressed: () async {
           if (await confirm(
                 context,
                 'Erase all local data?',
                 'Your profile, limits, schedules, answers and usage history will be permanently removed. Android permissions are managed separately.',
                 'Erase everything',
+                destructive: true,
               ) &&
               context.mounted) {
             await commit(context, ref, (a) => a.erase());
           }
         },
-        child: Text(
-          'Erase my data',
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
-        ),
+        child: const Text('Erase my data'),
       ),
     ]);
   }
