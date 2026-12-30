@@ -1,5 +1,5 @@
 import 'package:sqflite/sqflite.dart';
-import 'package:uuid/uuid.dart';
+import 'progress.dart';
 import '../../core/utils/date_time_utils.dart';
 
 enum Period { today, yesterday, week, month }
@@ -21,6 +21,8 @@ class Report {
     this.difference,
     this.through,
     this.validDays = 0,
+    this.progress = const Progress(),
+    this.counted,
   });
   final List<AppUse> apps;
   final List<int?> hours, trend;
@@ -28,6 +30,8 @@ class Report {
   final String? through;
   final int validDays;
   final bool partial;
+  final Progress progress;
+  final int? counted;
   int get total => apps.fold(0, (sum, a) => sum + a.ms);
   List<AppUse> get distribution => apps.length <= 5
       ? apps
@@ -47,39 +51,54 @@ class WellbeingRepository {
   const WellbeingRepository(this.db);
   final Database db;
 
-  Future<void> saveGoal(int minutes, DateTime now) async {
-    if (minutes < 1 || minutes > 1440) throw RangeError.range(minutes, 1, 1440);
-    await db.transaction((t) async {
-      final user = (await t.query(
-        'user_profile',
-        columns: ['id'],
-      )).single['id'];
-      final first = (await t.query(
-        'wellbeing_goals',
+  Future<void> saveGoal(
+    int minutes,
+    DateTime now, {
+    Set<String> exclusions = const {},
+    RecordMap? preferences,
+    RecordMap? offer,
+    bool keep = false,
+  }) => db.transaction((t) async {
+    final user = (await t.query('user_profile', columns: ['id'])).single['id'];
+    if (preferences != null) {
+      await t.update(
+        'wellbeing_preferences',
+        preferences,
         where: 'user_id=?',
         whereArgs: [user],
-        limit: 1,
-      )).isEmpty;
-      final day = dateKey(
-        DateTime(now.year, now.month, now.day + (first ? 0 : 1)),
       );
-      final id = const Uuid().v4();
-      await t.rawInsert(
-        """INSERT INTO wellbeing_goals
-        (id,user_id,effective_date,target_minutes,accepted_at_ms,origin,revision)
-        SELECT ?,?,?,?,?, 'MANUAL',coalesce(max(revision),0)+1 FROM wellbeing_goals WHERE user_id=?""",
-        [id, user, day, minutes, now.millisecondsSinceEpoch, user],
+    }
+    if (offer != null) {
+      final changed = await t.update(
+        'wellbeing_suggestions',
+        {
+          'status': keep
+              ? 'REJECTED'
+              : minutes == offer['suggested_minutes']
+              ? 'ACCEPTED'
+              : 'MODIFIED',
+          'resolved_at_ms': now.millisecondsSinceEpoch,
+        },
+        where: "user_id=? AND id=? AND status='PENDING'",
+        whereArgs: [user, offer['id']],
       );
-      if (first) {
-        await t.update(
-          'wellbeing_days',
-          {'goal_id': id},
-          where: 'user_id=? AND usage_date=?',
-          whereArgs: [user, day],
-        );
-      }
-    });
-  }
+      if (changed != 1) throw StateError('Suggestion expired');
+    }
+    if (!keep) {
+      await revise(
+        t,
+        user,
+        now,
+        minutes,
+        exclusions,
+        offer: offer?['id'] as String?,
+      );
+    }
+  });
+  Future<void> checkIn(DateTime now) => db.transaction((t) async {
+    final user = (await t.query('user_profile', columns: ['id'])).single['id'];
+    await evaluate(t, user, now, checkIn: true);
+  });
 
   Future<Report> load(
     Period period,
@@ -184,7 +203,11 @@ class WellbeingRepository {
         now.minute,
       );
       if (y?['coverage'] == 'COMPLETE' &&
-          y?['timezone'] == current['timezone'] &&
+          y?['gap_flags'] == 0 &&
+          current['gap_flags'] == 0 &&
+          y!['covered_ms'] ==
+              (y['day_end_ms'] as int) - (y['day_start_ms'] as int) &&
+          y['timezone'] == current['timezone'] &&
           cutoff.timeZoneOffset == now.timeZoneOffset &&
           previous.hour == now.hour &&
           previous.minute == now.minute &&
@@ -214,6 +237,8 @@ class WellbeingRepository {
       }
     }
     return Report(
+      progress: await evaluate(t, user, now),
+      counted: records[dateKey(now)]?['goal_counted_ms'] as int?,
       apps: [
         for (final r in apps)
           AppUse(

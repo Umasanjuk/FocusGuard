@@ -41,7 +41,7 @@ class WellbeingCollector(private val host:FocusApplication) {
         epoch++
         scheduled=false
         initial=true
-        runCatching { androidx.work.WorkManager.getInstance(host).cancelUniqueWork(WellbeingMaintenanceWorker.NAME) }
+        runCatching { androidx.work.WorkManager.getInstance(host).cancelUniqueWork(WellbeingMaintenanceWorker.NAME); androidx.work.WorkManager.getInstance(host).cancelUniqueWork(WellbeingReminderWorker.NAME) }
         running=false
         reader.removeCallbacks(tick)
         hints.clear()
@@ -63,6 +63,40 @@ class WellbeingCollector(private val host:FocusApplication) {
         host.worker.post {
             if(done!=null) callbacks.add(done)
             collect()
+        }
+    }
+
+    fun parity(done:(String)->Unit) {
+        host.worker.post {
+            val now=System.currentTimeMillis()
+            val zone=ZoneId.systemDefault()
+            val today=java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+            val start=today.atStartOfDay(zone).toInstant().toEpochMilli()
+            val snapshot=runCatching { host.store.wellbeing.parity(today.toString()) }.getOrNull()
+                ?: return@post done("No snapshot available")
+            reader.post {
+                val reference=runCatching {
+                    check(Device.usage(host))
+                    val manager=host.getSystemService(android.app.usage.UsageStatsManager::class.java)
+                    val raw=manager.queryAndAggregateUsageStats(start,now).values.sumOf { it.totalTimeInForeground }
+                    val events=UsageEventSource(host).read(start-21600000,now,includeDialogs=true)
+                    val spans=WellbeingTimeline.replay(events,emptyList(),start,now,"","",Device.unlocked(host)).ranges
+                    val classifier=WellbeingAppClassifier(host)
+                    val totals=mutableMapOf<String,Long>()
+                    for(s in spans) {
+                        val reason=classifier.surface(s.pkg) ?: continue
+                        val gaps=com.focusguard.app.domain.Span(s.start,s.end).gaps(snapshot.second)
+                        totals[reason]=(totals[reason] ?: 0L)+gaps.sumOf { it.end-it.start }
+                    }
+                    buildString {
+                        appendLine("Android buckets · ${measure(raw)}")
+                        for(key in listOf("FocusGuard","Launcher","System UI / IME","Unknown"))
+                            appendLine("$key · ${measure(totals[key] ?: 0)}")
+                        append("Available events only. Hidden labels use package names. Transient windows without activity events are not measurable.")
+                    }
+                }.getOrDefault("Android reference unavailable")
+                done(snapshot.first+"\n"+reference)
+            }
         }
     }
 
@@ -89,7 +123,7 @@ class WellbeingCollector(private val host:FocusApplication) {
             val data=store.wellbeing
             val prior=data.checkpoint() ?: return complete(false)
             if(!scheduled) {
-                scheduled=runCatching { WellbeingMaintenanceWorker.schedule(host) }.isSuccess
+                scheduled=runCatching { WellbeingMaintenanceWorker.schedule(host); WellbeingReminderWorker.schedule(host) }.isSuccess
             }
             val now=store.now()
             val pending=hints.toList()
@@ -113,24 +147,36 @@ class WellbeingCollector(private val host:FocusApplication) {
                         else -> null
                     }
                     val safe=sameBoot && (issue==null || issue=="SERVICE_GAP")
-                    val lower=if(safe && prior.active.isNotEmpty()) minOf(start,prior.since.coerceAtLeast(cutoff)) else start
+                    // Replay today's uncredited holes once after upgrade/restart. A short
+                    // overlap on normal ticks catches late event delivery.
+                    val midnight=java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
+                    val replayFrom=when {
+                        !permitted || issue=="CLOCK_CHANGE" -> start
+                        cold -> minOf(start,midnight)
+                        else -> maxOf(midnight,start-60000L).coerceAtMost(start)
+                    }
+                    val lower=minOf(replayFrom-(if(cold) 6*3600000L else 60000L),
+                        if(safe && prior.active.isNotEmpty()) prior.since.coerceAtLeast(cutoff) else start)
                     val events=if(permitted && now.wall>lower && issue!="CLOCK_CHANGE")
                         UsageEventSource(host).read(lower,now.wall,includeDialogs=true) else emptyList()
-                    val slept = !prior.awake && events.firstOrNull()?.kind in
+                    val slept = !prior.awake && events.firstOrNull { it.time>=start }?.kind in
                         setOf(null,Kind.UNLOCK,Kind.INTERACTIVE,Kind.OFF,Kind.LOCK)
                     if(issue=="SERVICE_GAP" && slept && running && prior.wall>=cutoff) issue=null
                     val classifier=WellbeingAppClassifier(host)
-                    val playback=WellbeingTimeline.replay(events,
+                    val recovered=if(replayFrom<start) WellbeingTimeline.replay(events,emptyList(),
+                        replayFrom,start,"","",false).ranges else emptyList()
+                    val liveEvents=if(!safe && prior.wall!=0L) events.filter { it.time>=start } else events
+                    val playback=WellbeingTimeline.replay(liveEvents,
                         if(permitted) pending else emptyList(),start,now.wall,
                         if(safe && (issue==null || events.any { it.kind==Kind.PAUSE || it.kind==Kind.STOP }))
-                            prior.active else "",if(!cold && sameBoot) prior.shield else "",awake)
+                            prior.active else "",if(!cold && sameBoot && prior.awake) prior.shield else "",awake)
                     val labels=mutableMapOf<String,String>()
-                    val slices=playback.ranges.flatMap { s ->
+                    val slices=(recovered+playback.ranges).flatMap { s ->
                         val label=classifier.label(s.pkg) ?: return@flatMap emptyList()
                         labels[s.pkg]=label
                         WellbeingTimeline.split(s,zone)
                     }
-                    if(issue==null && classifier.unknown) issue="CLASSIFICATION_UNKNOWN"
+                    if(issue==null && playback.ranges.any { it.pkg.isBlank() }) issue="CLASSIFICATION_UNKNOWN"
                     val active=if(playback.shield.isEmpty()) playback.foreground else playback.shield
                     val since=if(active==prior.active && safe) prior.since else
                         events.lastOrNull { it.pkg==active && it.kind==Kind.RESUME }?.time ?: start
@@ -159,3 +205,5 @@ class WellbeingCollector(private val host:FocusApplication) {
         } catch(e:Exception){ failed(e) }
     }
 }
+
+internal fun measure(ms:Long)="$ms ms (${ms/60000} min)"

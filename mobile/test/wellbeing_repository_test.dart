@@ -27,23 +27,20 @@ Future<Database> fixture() async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
-  test(
-    'manual target starts today and subsequent revisions start tomorrow',
-    () async {
-      final db = await fixture();
-      final repo = WellbeingRepository(db);
-      final now = DateTime(2026, 12, 31, 10);
-      await repo.saveGoal(120, now);
-      await repo.saveGoal(90, now);
-      await repo.saveGoal(80, now);
-      final today = await repo.load(Period.today, now);
-      expect(today.goal, 120);
-      expect(today.tomorrow, 80);
-      expect((await repo.load(Period.today, DateTime(2027))).goal, 80);
-      expect(await db.query('app_limits'), isEmpty);
-      await expectLater(repo.saveGoal(0, now), throwsRangeError);
-    },
-  );
+  test('first and subsequent revisions start tomorrow', () async {
+    final db = await fixture();
+    final repo = WellbeingRepository(db);
+    final now = DateTime(2026, 12, 31, 10);
+    await repo.saveGoal(120, now);
+    await repo.saveGoal(90, now);
+    await repo.saveGoal(80, now);
+    final today = await repo.load(Period.today, now);
+    expect(today.goal, isNull);
+    expect(today.tomorrow, 80);
+    expect((await repo.load(Period.today, DateTime(2027))).goal, 80);
+    expect(await db.query('app_limits'), isEmpty);
+    await expectLater(repo.saveGoal(0, now), throwsRangeError);
+  });
   test(
     'monthly average omits partial days and missing dates break the trend',
     () async {

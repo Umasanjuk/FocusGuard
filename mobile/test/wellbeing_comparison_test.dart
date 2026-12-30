@@ -46,7 +46,12 @@ void main() {
         'timezone': 'local',
       });
       expect(await difference(), 420000);
-      await db.update('wellbeing_days', {'coverage': 'PARTIAL'});
+      await db.update('wellbeing_days', {'gap_flags': 1});
+      expect(await difference(), isNull);
+      await db.update('wellbeing_days', {
+        'gap_flags': 0,
+        'coverage': 'PARTIAL',
+      });
       expect(await difference(), isNull);
     },
   );

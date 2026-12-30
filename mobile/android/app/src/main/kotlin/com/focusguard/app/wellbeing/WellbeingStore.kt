@@ -86,6 +86,58 @@ class WellbeingStore(private val db: SQLiteDatabase) {
             WHERE user_id=? AND usage_date=?""",ms,ms,user,day)
     }
 
+    fun claim(day:String,minute:Int,now:Long,notifying:Boolean):String? {
+        check(db.inTransaction())
+        return db.rawQuery("""SELECT p.user_id,p.reminders_enabled,p.reminder_cap,
+            coalesce(p.quiet_start_minute,1260),coalesce(p.quiet_end_minute,480),
+            EXISTS(SELECT 1 FROM study_sessions WHERE status IN ('RUNNING','WARNING')),
+            (SELECT count(*) FROM wellbeing_reminders WHERE usage_date=? AND user_id=p.user_id),
+            d.checked_at_ms IS NULL AND d.qualified_focus_ms IS NULL,
+            d.coverage='OPEN' AND d.gap_flags=0 AND d.goal_counted_ms>=g.target_minutes*48000
+            FROM wellbeing_preferences p JOIN wellbeing_days d ON d.user_id=p.user_id
+            LEFT JOIN wellbeing_goals g ON g.id=d.goal_id WHERE p.enabled=1 AND d.usage_date=?""",
+            arrayOf(day,day)).use { c ->
+            if(!c.moveToFirst() || !ReminderPolicy.allowed(c.getInt(1)==1,notifying,c.getInt(5)==1,
+                ReminderPolicy.quiet(minute,c.getInt(3),c.getInt(4)),c.getInt(6),c.getInt(2))) return null
+            val kind=when {
+                minute>=1080 && c.getInt(7)==1 -> "STREAK"
+                minute>=720 && c.getInt(8)==1 -> "GOAL"
+                else -> return null
+            }
+            val statement=db.compileStatement("INSERT OR IGNORE INTO wellbeing_reminders VALUES(?,?,?,?,?,NULL)")
+            statement.use {
+                it.bindString(1,c.getString(0));it.bindString(2,day);it.bindLong(3,c.getLong(6)+1)
+                it.bindString(4,kind);it.bindLong(5,now)
+                if(it.executeInsert()==-1L) null else kind
+            }
+        }
+    }
+
+    fun sent(day:String,kind:String)=exec("UPDATE wellbeing_reminders SET sent_at_ms=? WHERE usage_date=? AND kind=?",
+        System.currentTimeMillis(),day,kind)
+
+    fun parity(day:String):Pair<String,List<com.focusguard.app.domain.Span>> {
+        val cp=checkpoint() ?: error("Tracking unavailable")
+        val summary=db.rawQuery("SELECT coverage,total_ms FROM wellbeing_days WHERE usage_date=? AND user_id=?",
+            arrayOf(day,cp.user)).use { c ->
+            if(c.moveToFirst()) "${c.getString(0)} · credited ${measure(c.getLong(1))}" else "UNKNOWN"
+        }
+        var shield=0L
+        var blocked=0L
+        val protected=db.rawQuery("SELECT start_ms,end_ms,kind FROM wellbeing_sessions WHERE user_id=? AND usage_date=? AND kind!='USAGE' ORDER BY start_ms",
+            arrayOf(cp.user,day)).use { c -> buildList {
+            while(c.moveToNext()) {
+                val span=com.focusguard.app.domain.Span(c.getLong(0),c.getLong(1))
+                add(span)
+                if(c.getString(2)=="SHIELD") shield+=span.end-span.start else blocked+=span.end-span.start
+            }
+        } }
+        return """$summary
+Shielded ${cp.shield.isNotEmpty()} · interactive ${cp.awake}
+SHIELD ${measure(shield)}
+BLOCKED ${measure(blocked)}""" to protected
+    }
+
     fun prepare(b:Batch) {
         val n=b.next
         val zone=ZoneId.of(n.zone)
@@ -108,7 +160,60 @@ class WellbeingStore(private val db: SQLiteDatabase) {
     fun write(b:Batch,slices:List<Slice>) {
         val zone=ZoneId.of(b.next.zone)
         val source=when { b.prior.wall==0L -> "IMPORTED"; b.issue!=null -> "RECOVERED"; else -> "LIVE" }
-        for(s in slices) add(b.next.user,s,zone,b.labels.getValue(s.pkg),source)
+        for(s in slices) {
+            if(s.start>=b.start) add(b.next.user,s,zone,b.labels.getValue(s.pkg),source)
+            else {
+                // Never replace a live, shielded, blocked or already-imported interval.
+                val covered=db.rawQuery("""SELECT start_ms,end_ms FROM wellbeing_sessions
+                    WHERE user_id=? AND start_ms>=? AND start_ms<? AND end_ms>? ORDER BY start_ms""",
+                    arrayOf(b.next.user,(s.start-86400000L).toString(),s.end.toString(),s.start.toString())).use { c ->
+                    buildList { while(c.moveToNext()) add(com.focusguard.app.domain.Span(c.getLong(0),c.getLong(1))) }
+                }
+                for(gap in com.focusguard.app.domain.Span(s.start,s.end).gaps(covered))
+                    add(b.next.user,s.copy(start=gap.start,end=gap.end),zone,b.labels.getValue(s.pkg),"RECOVERED")
+            }
+        }
+    }
+
+    // Reprice only unfinalized days with opted-in rules. Study time stays
+    // counted until a completed monotonic runtime proves the focus intervals.
+    private fun price(user:String) {
+        db.rawQuery("""SELECT d.usage_date,e.package_name,e.scope FROM wellbeing_days d
+            JOIN wellbeing_goal_exclusions e ON e.goal_id=d.goal_id
+            WHERE d.user_id=? AND d.finalized_at_ms IS NULL""",arrayOf(user)).use { rows ->
+            val days=mutableSetOf<String>()
+            while(rows.moveToNext()) {
+                val day=rows.getString(0)
+                val pkg=rows.getString(1)
+                days.add(day)
+                if(rows.getString(2)=="ESSENTIAL") {
+                    exec("UPDATE wellbeing_hourly_apps SET goal_counted_ms=0 WHERE user_id=? AND usage_date=? AND package_name=?",user,day,pkg)
+                } else {
+                    exec("""WITH RECURSIVE phases(start,finish,step,remaining) AS (
+                        SELECT s.started_at_utc_ms,s.started_at_utc_ms+s.focus_minutes*60000,
+                        (s.focus_minutes+s.break_minutes)*60000,s.cycles
+                        FROM study_sessions s JOIN study_session_runtime r ON r.session_id=s.id
+                        JOIN study_session_apps a ON a.session_id=s.id
+                        WHERE s.user_id=? AND a.app_ref=? AND s.timing_integrity='MONOTONIC'
+                        AND s.status='COMPLETED' AND r.committed_focus_ms>=s.focus_minutes*s.cycles*60000
+                        AND s.ended_at_utc_ms>=s.started_at_utc_ms+(s.focus_minutes*s.cycles+s.break_minutes*(s.cycles-1))*60000
+                        UNION ALL SELECT start+step,finish+step,step,remaining-1 FROM phases WHERE remaining>1
+                    )
+                    UPDATE wellbeing_hourly_apps SET goal_counted_ms=max(0,foreground_ms-coalesce((
+                        SELECT sum(min(w.end_ms,p.finish)-max(w.start_ms,p.start))
+                        FROM wellbeing_sessions w JOIN phases p ON w.start_ms<p.finish AND w.end_ms>p.start
+                        WHERE w.kind='USAGE' AND w.user_id=? AND w.usage_date=? AND w.package_name=?
+                        AND cast(strftime('%H',w.start_ms/1000,'unixepoch','localtime') AS INTEGER)=wellbeing_hourly_apps.hour
+                    ),0)) WHERE user_id=? AND usage_date=? AND package_name=?""",
+                        user,pkg,user,day,pkg,user,day,pkg)
+                }
+                exec("""UPDATE wellbeing_daily_apps SET goal_counted_ms=coalesce((SELECT sum(goal_counted_ms)
+                    FROM wellbeing_hourly_apps WHERE user_id=? AND usage_date=? AND package_name=?),foreground_ms)
+                    WHERE user_id=? AND usage_date=? AND package_name=?""",user,day,pkg,user,day,pkg)
+            }
+            for(day in days) exec("""UPDATE wellbeing_days SET goal_counted_ms=coalesce((SELECT sum(goal_counted_ms)
+                FROM wellbeing_daily_apps WHERE user_id=? AND usage_date=?),total_ms) WHERE user_id=? AND usage_date=?""",user,day,user,day)
+        }
     }
 
     fun finish(b:Batch) {
@@ -116,7 +221,7 @@ class WellbeingStore(private val db: SQLiteDatabase) {
         val zone=ZoneId.of(n.zone)
         val today=time(n.wall,zone).toLocalDate()
         if (b.issue!=null) {
-            exec("UPDATE wellbeing_days SET coverage='PARTIAL',gap_flags=1 WHERE day_end_ms>? AND day_start_ms<=?",b.start,n.wall)
+            exec("UPDATE wellbeing_days SET coverage='PARTIAL',gap_flags=1,discipline_result=NULL WHERE day_end_ms>? AND day_start_ms<=?",b.start,n.wall)
             if(n.wall>b.start) exec("INSERT INTO wellbeing_gaps VALUES(?,?,?,?,?)",
                 UUID.randomUUID().toString(),n.user,b.start,n.wall,b.issue)
         }
@@ -131,6 +236,7 @@ class WellbeingStore(private val db: SQLiteDatabase) {
         if(n.active.isNotEmpty()) exec("""UPDATE wellbeing_tracking_state SET active_session_id=(
             SELECT session_id FROM wellbeing_sessions WHERE user_id=? AND package_name=? AND end_ms=?
             ORDER BY start_ms DESC LIMIT 1) WHERE singleton=1""",n.user,n.active,n.wall)
+        price(n.user)
         if(b.prior.wall==0L || time(b.prior.wall,zone).toLocalDate()!=today) {
             val cut=WellbeingCoverage.cutoff(n.wall,zone)
             exec("DELETE FROM wellbeing_sessions WHERE end_ms<? AND session_id NOT IN (SELECT session_id FROM wellbeing_sessions WHERE end_ms>=?)",cut,cut)

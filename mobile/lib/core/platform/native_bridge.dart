@@ -5,6 +5,7 @@ class NativeBridge {
   const NativeBridge();
   static const _channel = MethodChannel('com.focusguard.app/native.v1');
 
+  Future<String?> parity() => _channel.invokeMethod<String>('wellbeingParity');
   Future<bool> refreshWellbeing() async =>
       await _channel.invokeMethod<bool>('refreshWellbeing') ?? false;
   Future<String?> health() => _channel.invokeMethod<String>('protectionHealth');

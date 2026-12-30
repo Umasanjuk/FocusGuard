@@ -12,6 +12,7 @@ class UsageDiagnostics extends ConsumerStatefulWidget {
 }
 
 class _UsageDiagnosticsState extends ConsumerState<UsageDiagnostics> {
+  late Future<String?> parity = protectionBridge.parity();
   String? selected;
   String? report;
   bool busy = false;
@@ -61,6 +62,22 @@ class _UsageDiagnosticsState extends ConsumerState<UsageDiagnostics> {
     return Scaffold(
       appBar: AppBar(title: const Text('Usage Diagnostics')),
       body: Body([
+        Sheet([
+          Text(
+            'Wellbeing Parity',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          FutureBuilder<String?>(
+            future: parity,
+            builder: (_, s) =>
+                Text(s.data ?? (s.hasError ? 'Unavailable' : 'Checking…')),
+          ),
+          TextButton(
+            onPressed: () => setState(() => parity = protectionBridge.parity()),
+            child: const Text('Refresh parity'),
+          ),
+        ]),
+        space,
         if (pkg == null)
           const Text('Add an app limit to inspect its usage.')
         else ...[

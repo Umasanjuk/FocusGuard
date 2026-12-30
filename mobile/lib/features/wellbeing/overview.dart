@@ -1,3 +1,5 @@
+import 'progress_view.dart';
+import 'goal_editor.dart';
 import 'dart:async';
 import '../../shared/widgets/ui.dart';
 import 'wellbeing_repository.dart';
@@ -22,59 +24,39 @@ final reports = FutureProvider.autoDispose.family<Report?, Period>((
 class TodayOverview extends ConsumerWidget {
   const TodayOverview(this.state, {super.key});
   final Overview state;
-  Future<void> edit(BuildContext context, WidgetRef ref, Report r) async {
-    final form = GlobalKey<FormState>();
-    int? value = r.tomorrow ?? r.goal;
-    final target = await showDialog<int>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        scrollable: true,
-        title: const Text('Daily goal'),
-        content: Form(
-          key: form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(r.goal == null ? 'Starts today' : 'Changes start tomorrow'),
-              space,
-              TextFormField(
-                initialValue: value?.toString(),
-                decoration: const InputDecoration(labelText: 'Minutes'),
-                keyboardType: TextInputType.number,
-                validator: (s) {
-                  value = int.tryParse(s?.trim() ?? '');
-                  return value == null || value! < 1 || value! > 1440
-                      ? 'Enter 1–1440 minutes'
-                      : null;
-                },
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (form.currentState!.validate()) Navigator.pop(dialog, value);
-            },
-            child: const Text('Save goal'),
-          ),
-        ],
-      ),
-    );
-    if (target == null || !context.mounted) return;
+  Future<void> edit(
+    BuildContext context,
+    WidgetRef ref,
+    Report r, [
+    String? action,
+  ]) async {
     try {
-      final db = await (ref.read(api) as AppDatabase).database;
-      await WellbeingRepository(db).saveGoal(target, DateTime.now());
+      final repo = WellbeingRepository(
+        await (ref.read(api) as AppDatabase).database,
+      );
+      if (!context.mounted) return;
+      if (action == 'Accept' || action == 'Keep current') {
+        await repo.saveGoal(
+          r.progress.offer!['suggested_minutes'] as int,
+          DateTime.now(),
+          exclusions: r.progress.exclusions,
+          offer: r.progress.offer,
+          keep: action == 'Keep current',
+        );
+      } else {
+        await Navigator.push<bool>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => GoalEditor(r, repo, modify: action == 'Modify'),
+          ),
+        );
+      }
       if (context.mounted) ref.invalidate(reports);
     } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Could not save your goal. Please try again.'),
+            content: Text('Unable to update your goal. Please refresh.'),
           ),
         );
       }
@@ -91,7 +73,7 @@ class TodayOverview extends ConsumerWidget {
       );
     }
     final goal = r.goal == null ? null : r.goal! * 60000;
-    final used = r.total;
+    final used = r.counted ?? r.total;
     final delta = r.difference;
     final blocked = state.budgets
         .where((b) => b.gate != null && !['OPEN', 'PROTECTED'].contains(b.gate))
@@ -100,6 +82,24 @@ class TodayOverview extends ConsumerWidget {
     return Sheet([
       Text("Today's overview", style: Theme.of(context).textTheme.titleLarge),
       space,
+      CheckIn(r.progress, () => ref.invalidate(reports)),
+      StreakCards(r.progress),
+      space,
+      Text(motivation(r)),
+      if (r.progress.offer case final offer?) ...[
+        Text(
+          'Suggested goal · ${offer['suggested_minutes']} min based on a ${offer['baseline_minutes']} min median',
+        ),
+        Wrap(
+          children: [
+            for (final action in ['Accept', 'Modify', 'Keep current'])
+              TextButton(
+                onPressed: () => edit(context, ref, r, action),
+                child: Text(action),
+              ),
+          ],
+        ),
+      ],
       if (r.partial)
         Text(
           state.usage
@@ -109,12 +109,14 @@ class TodayOverview extends ConsumerWidget {
       smallSpace,
       UsageRing(
         [progress],
-        reading(used),
-        'Total screen time ${reading(used)}${goal == null ? '' : ', ${(100 * progress).round()} percent of daily goal'}',
+        reading(r.total),
+        'Total screen time ${reading(r.total)}${goal == null ? '' : ', ${(100 * progress).round()} percent of daily goal'}',
         diameter: 132,
       ),
       smallSpace,
       const Center(child: Text('Total screen time')),
+      const Text('FocusGuard, Home and system overlays are excluded.'),
+      if (used != r.total) Text('Counted toward goal · ${reading(used)}'),
       if (goal != null) ...[
         space,
         Text('Daily goal · ${reading(goal)}'),

@@ -24,7 +24,12 @@ object WellbeingTimeline {
                 events.none { it.pkg == hint.pkg && it.kind == Kind.RESUME && kotlin.math.abs(it.time-hint.at)<1000 })
                 history.add(Transition(hint.at,Kind.RESUME,hint.pkg,synthetic=true))
         }
+        // Vivo can publish RESUMED just before KEYGUARD_HIDDEN. Delay that
+        // resume until unlock, without billing any of the locked interval.
         history.sortBy { it.time }
+        var pending: Transition? = null
+        var asleep = false
+        var locked = false
         for ((i,event) in history.withIndex()) {
             // Collapse an in-package activity recreation only when no other
             // foreground, keyguard or screen transition intervened.
@@ -40,7 +45,25 @@ object WellbeingTimeline {
             }
             if (event.time > end) break
             if (event.synthetic && timeline.open?.pkg == event.pkg) continue
+            when(event.kind) {
+                Kind.OFF,Kind.LOCK,Kind.BOOT,Kind.SHUTDOWN -> {
+                    asleep=true
+                    if(event.kind!=Kind.OFF) locked=true
+                    pending=null
+                }
+                Kind.RESUME -> if(asleep) pending=event
+                Kind.PAUSE,Kind.STOP -> if(event.pkg==pending?.pkg) pending=null
+                Kind.UNLOCK,Kind.INTERACTIVE -> {
+                    if(event.kind==Kind.UNLOCK) locked=false
+                    if(!locked) asleep=false
+                }
+                else -> Unit
+            }
             timeline.accept(event)
+            if(!asleep && pending!=null) {
+                if(event.time-pending.time in 0..3000L) timeline.accept(pending.copy(time=event.time))
+                pending=null
+            }
         }
         val active = timeline.open
         if (active != null && awake && end > maxOf(start,active.start))
@@ -48,7 +71,9 @@ object WellbeingTimeline {
         val masks = mutableListOf<Slice>()
         var shield = shielded
         var since = start
-        for (hint in hints.sortedBy { it.at }) {
+        val boundaries=history.filter { it.kind in setOf(Kind.OFF,Kind.LOCK,Kind.SHUTDOWN,Kind.BOOT) && it.time>=start }
+            .map { Observation(it.time,"",off=true) }
+        for (hint in (hints+boundaries).sortedBy { it.at }) {
             if (hint.shield == null && !hint.off) continue
             val at = hint.at.coerceIn(start,end)
             if (shield.isNotEmpty() && at>since) masks.add(Slice(shield,since,at,"SHIELD"))
@@ -61,6 +86,7 @@ object WellbeingTimeline {
         for (s in spans) for (gap in Span(s.start,s.end).gaps(covered)) {
             result.add(s.copy(start=gap.start,end=gap.end))
         }
+        if(!awake) shield=""
         return Playback((result+masks).sortedBy { it.start },if(awake) active?.pkg.orEmpty() else "",shield)
     }
 
@@ -84,6 +110,14 @@ object WellbeingCoverage {
         Instant.ofEpochMilli(now).atZone(zone).toLocalDate().minusDays(3).atStartOfDay(zone).toInstant().toEpochMilli())
     fun confirmed(ms: Long) = ms>=1000L
     fun label(pkg: String, label: String?) = label?.trim()?.takeIf { it.isNotBlank() } ?: pkg
+    fun surface(pkg:String,own:String,home:Set<String>,ime:String):String? = when {
+        pkg.isBlank() -> "Unknown"
+        pkg==own -> "FocusGuard"
+        pkg in home -> "Launcher"
+        Tracking.transient(pkg,ime) || pkg.endsWith(".permissioncontroller") ||
+            pkg=="com.android.bbk.lockscreen3" -> "System UI / IME"
+        else -> null
+    }
     fun excluded(pkg: String, own: String, home: Set<String>, ime: String, system: Boolean) =
         system || pkg.isBlank() || pkg == own || pkg in home || Tracking.transient(pkg,ime)
 }
