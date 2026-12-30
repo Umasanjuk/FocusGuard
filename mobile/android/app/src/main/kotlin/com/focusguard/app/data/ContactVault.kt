@@ -15,7 +15,9 @@ object ContactVault {
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     private const val SESSION = "focusguard.cloud.v1"
-    fun clear() { store().apply { deleteEntry(ALIAS); deleteEntry(SESSION) } }
+    private const val DIAL = "focusguard.dial.v1"
+    fun dial(value: String, seal: Boolean) = crypt(listOf(value), seal, DIAL).single()
+    fun clear() { store().apply { deleteEntry(ALIAS); deleteEntry(SESSION); deleteEntry(DIAL) } }
 
     fun session(value: String, seal: Boolean) = crypt(listOf(value), seal, SESSION).single()
 
@@ -38,7 +40,7 @@ object ContactVault {
         }
         return values.mapIndexed { index, value ->
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val field = (if (alias == ALIAS) "contact.v1.$index" else SESSION).toByteArray()
+            val field = (if (alias == ALIAS) "contact.v1.$index" else alias).toByteArray()
             if (seal) {
                 require(value.isNotBlank())
                 cipher.init(Cipher.ENCRYPT_MODE, key)

@@ -4,6 +4,8 @@ import '../../shared/widgets/hold_action.dart';
 import 'study_controller.dart';
 import 'study_engine.dart';
 import 'scenes.dart';
+import 'interruption_setup.dart';
+import 'focus_interruption_controller.dart';
 
 class FocusPage extends ConsumerStatefulWidget {
   const FocusPage({super.key});
@@ -98,7 +100,7 @@ class _FocusPageState extends ConsumerState<FocusPage> {
     }
   }
 
-  void begin(StudyController controller) {
+  Future<void> begin(StudyController controller) async {
     final minutes = int.tryParse(duration.text) ?? 0;
     if (minutes < 5 ||
         minutes > 180 ||
@@ -109,7 +111,39 @@ class _FocusPageState extends ConsumerState<FocusPage> {
       );
       return;
     }
-    controller.begin(
+    final snapshot = ref.read(today).asData?.value;
+    final conflicts = studyConflicts(snapshot, apps.keys.toSet());
+    final ready = controller.status.blocking == 'Ready';
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Begin focus?'),
+        content: SingleChildScrollView(
+          child: Text(
+            [
+              ready
+                  ? 'During focus periods, FocusGuard blocks other apps except Study Apps and protected system tools.'
+                  : 'Study Blocking is unavailable. The timer can run without reliable blocking.',
+              'Daily limits and scheduled windows still apply to Study Apps.',
+              if (conflicts.isNotEmpty)
+                'These apps have existing restrictions and may be unavailable — ${conflicts.join(", ")}.',
+            ].join('\n\n'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Start'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || proceed != true) return;
+    await controller.begin(
       StudyPlan(
         subject: subject.text.trim(),
         preset: preset,
@@ -143,25 +177,15 @@ class _FocusPageState extends ConsumerState<FocusPage> {
               };
         return Body([
           Heading('${c.xp} Focus XP', 'Focus Mode'),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(16),
+          if (c.celebration.isNotEmpty)
+            Chip(
+              avatar: const Icon(Icons.auto_awesome),
+              label: Text(
+                'Unlocked · ${packs.where((pack) => pack.modes.any(c.celebration.contains)).map((p) => p.name).join(", ")}',
+              ),
             ),
-            child: const Row(
-              children: [
-                Icon(Icons.timer_outlined, size: 18),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Timer only — app blocking & DND connect in 3.2B',
-                  ),
-                ),
-              ],
-            ),
-          ),
-
+          InterruptionPanel(c),
+          if (s != null) Text('Distraction attempts · ${s.strikes}'),
           space,
           LivingScene(
             FocusSceneController(
@@ -204,24 +228,44 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                           padding: const EdgeInsets.all(20),
                           children: [
                             const Heading('Living scenes', 'Choose a scene'),
-                            for (final name in scenes)
-                              ListTile(
-                                title: Text(name),
-                                trailing: Icon(
-                                  name == scene
-                                      ? Icons.check_circle
-                                      : Icons.circle_outlined,
-                                ),
-                                onTap: () => Navigator.pop(context, name),
+                            for (final pack in packs) ...[
+                              Text(
+                                pack.name,
+                                style: theme.textTheme.titleMedium,
                               ),
-                            space,
-                            const Text('Upcoming scenes'),
-                            for (final name in upcoming)
-                              ListTile(
-                                enabled: false,
-                                leading: const Icon(Icons.lock_outline),
-                                title: Text(name),
-                              ),
+                              for (final name in pack.modes)
+                                if (pack.xp == 0 || c.unlocked.contains(name))
+                                  ListTile(
+                                    title: Text(name),
+                                    trailing: Icon(
+                                      name == scene
+                                          ? Icons.check_circle
+                                          : Icons.circle_outlined,
+                                    ),
+                                    onTap: () => Navigator.pop(context, name),
+                                  )
+                                else
+                                  ListTile(
+                                    title: Text(name),
+                                    enabled: false,
+                                    leading: const Icon(Icons.lock_outline),
+                                    subtitle: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Earn focus XP to unlock · ${c.xp} / ${pack.xp} XP',
+                                        ),
+                                        LinearProgressIndicator(
+                                          value: (c.xp / pack.xp).clamp(
+                                            0.0,
+                                            1.0,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                            ],
                           ],
                         ),
                       ),
@@ -238,6 +282,7 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                       scene,
                       rng,
                       previousSession: c.lastScene,
+                      unlocked: c.unlocked,
                     ),
                   ),
                   icon: const Icon(Icons.shuffle),
@@ -333,10 +378,11 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                 ],
               ),
               space,
-              OutlinedButton(
-                onPressed: selectApps,
-                child: Text('Study Apps · ${apps.length} of 5'),
-              ),
+              if (c.platform is AndroidFocusInterruptionController)
+                OutlinedButton(
+                  onPressed: selectApps,
+                  child: Text('Study Apps · ${apps.length} of 5'),
+                ),
               if (apps.isNotEmpty) Text(apps.values.join(' · ')),
               _Counter(
                 'Active Recall',
@@ -463,4 +509,21 @@ class _Counter extends StatelessWidget {
       ),
     ],
   );
+}
+
+List<String> studyConflicts(Overview? snapshot, Set<String> selected) {
+  if (snapshot == null) return [];
+  final scheduled = {
+    for (final w in snapshot.windows)
+      if (w.enabled) ...w.packages,
+  };
+  return [
+    for (final b in snapshot.budgets)
+      if (selected.contains(b.app.packageId) &&
+          (b.enabled ||
+              b.scheduled ||
+              scheduled.contains(b.app.packageId) ||
+              b.lives == 0))
+        b.app.label,
+  ];
 }

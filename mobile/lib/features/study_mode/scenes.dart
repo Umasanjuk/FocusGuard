@@ -1,27 +1,58 @@
 import 'dart:math';
 import '../../shared/widgets/ui.dart';
 
-const scenes = [
-  'Sprout to Bonsai',
-  'Ice Melt',
-  'Campfire Blaze',
-  'Desert Hourglass',
-  'Lunar Eclipse',
+part 'candle_painter.dart';
+part 'cabin_painter.dart';
+part 'potion_painter.dart';
+part 'lantern_painter.dart';
+part 'origami_painter.dart';
+part 'tea_painter.dart';
+part 'paper_boat_painter.dart';
+part 'snow_globe_painter.dart';
+part 'canvas_painter.dart';
+
+const packs = [
+  (
+    name: 'Starter',
+    xp: 0,
+    modes: [
+      'Sprout to Bonsai',
+      'Ice Melt',
+      'Campfire Blaze',
+      'Desert Hourglass',
+      'Lunar Eclipse',
+    ],
+  ),
+  (
+    name: 'Calm Rituals',
+    xp: 25,
+    modes: ['Beeswax Candle', 'Matcha / Tea Steep', 'Storm Lantern Charge'],
+  ),
+  (
+    name: 'Craft & Build',
+    xp: 75,
+    modes: ['Cozy Cabin Build', 'Origami Crane', 'Paper Boat Voyage'],
+  ),
+  (
+    name: 'Wonder & Art',
+    xp: 150,
+    modes: ['Alchemist Potion', 'Snow Globe Calm', 'Blank Sketch to Canvas'],
+  ),
 ];
-const upcoming = [
-  'Beeswax Candle',
-  'Cozy Cabin Build',
-  'Alchemist Potion',
-  'Storm Lantern Charge',
-  'Origami Crane',
-  'Matcha / Tea Steep',
-  'Paper Boat Voyage',
-  'Snow Globe Calm',
-  'Blank Sketch to Canvas',
-];
-String surprise(String previous, Random random, {String? previousSession}) {
+final scenes = [for (final pack in packs) ...pack.modes];
+String surprise(
+  String previous,
+  Random random, {
+  String? previousSession,
+  Set<String> unlocked = const {},
+}) {
   final choices = scenes
-      .where((s) => s != previous && s != previousSession)
+      .where(
+        (s) =>
+            (packs.first.modes.contains(s) || unlocked.contains(s)) &&
+            s != previous &&
+            s != previousSession,
+      )
       .toList();
   return choices[random.nextInt(choices.length)];
 }
@@ -110,7 +141,16 @@ class ScenePainter extends CustomPainter {
     final p = model.progress.clamp(0.0, 1.0);
     final t = reduced ? 0.0 : 2 * pi * clock.value;
     final r = Random(model.seed);
-    final night = dark || model.scene == scenes[4] || model.scene == scenes[2];
+    final night =
+        dark ||
+        model.scene == scenes[4] ||
+        model.scene == scenes[2] ||
+        const [
+          'Storm Lantern Charge',
+          'Beeswax Candle',
+          'Snow Globe Calm',
+          'Alchemist Potion',
+        ].contains(model.scene);
     c.scale(size.width / 330, size.height / 200);
     const bounds = Rect.fromLTWH(0, 0, 330, 200);
     final sky = night
@@ -186,7 +226,26 @@ class ScenePainter extends CustomPainter {
       163,
     );
     oval(0, 5, 150, 15, 0x34203332);
+    final art = _Art(c, p, t, r);
     switch (model.scene) {
+      case 'Beeswax Candle':
+        art.candle();
+      case 'Cozy Cabin Build':
+        art.cabin();
+      case 'Alchemist Potion':
+        art.potion();
+      case 'Storm Lantern Charge':
+        art.lantern();
+      case 'Origami Crane':
+        art.origami();
+      case 'Matcha / Tea Steep':
+        art.tea();
+      case 'Paper Boat Voyage':
+        art.boat();
+      case 'Snow Globe Calm':
+        art.globe();
+      case 'Blank Sketch to Canvas':
+        art.canvasArt();
       case 'Sprout to Bonsai':
         final h = 32 + 92 * p;
         void branch(Offset a, double length, double angle, int level) {
@@ -374,5 +433,73 @@ class ScenePainter extends CustomPainter {
         line(x, y - 4, x, y + 4, 1.5, 0xffffe7ac);
       }
     }
+  }
+}
+
+// Shared 330 × 200 scene coordinates with the origin on the ground line.
+class _Art {
+  _Art(this.c, this.p, this.t, this.random);
+  final Canvas c;
+  final double p, t;
+  final Random random;
+  static const ink = 0xff233d42,
+      ivory = 0xfffff1cc,
+      gold = 0xffffbe59,
+      glass = 0x554eddda;
+  Paint fill(int v) => Paint()..color = Color(v);
+  void box(
+    double x,
+    double y,
+    double w,
+    double h,
+    int color, [
+    double radius = 4,
+  ]) => c.drawRRect(
+    RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h), Radius.circular(radius)),
+    fill(color),
+  );
+  void oval(double x, double y, double w, double h, int color) => c.drawOval(
+    Rect.fromCenter(center: Offset(x, y), width: w, height: h),
+    fill(color),
+  );
+  void stroke(Path path, int color, [double width = 2]) => c.drawPath(
+    path,
+    fill(color)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round,
+  );
+  void line(
+    double x,
+    double y,
+    double a,
+    double b,
+    int color, [
+    double width = 2,
+  ]) => stroke(
+    Path()
+      ..moveTo(x, y)
+      ..lineTo(a, b),
+    color,
+    width,
+  );
+  void poly(List<double> points, int color) {
+    final shape = Path()..moveTo(points.first, points[1]);
+    for (int i = 2; i < points.length; i += 2) {
+      shape.lineTo(points[i], points[i + 1]);
+    }
+    c.drawPath(shape..close(), fill(color));
+  }
+
+  void light(double x, double y, double size) {
+    c.drawCircle(
+      Offset(x, y),
+      size,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [Color(0xffffefa7), Color(0x80ffb04e), Color(0x00ff8634)],
+        ).createShader(Rect.fromCircle(center: Offset(x, y), radius: size)),
+    );
   }
 }

@@ -67,7 +67,8 @@ class UsageTrackingService {
             val sameBoot = Tracking.sameBoot(saved.stamp, now)
             val start = Tracking.replayStart(now, saved.stamp, saved.reconciled, saved.start,
                 saved.replayFrom, full)
-            if (targets.isEmpty() || start >= now.wall) return none
+            // During study we still need transition evidence even with zero daily rules.
+            if (start >= now.wall || (targets.isEmpty() && store.studyRuntime.phase(now) == null)) return none
             val events = UsageEventSource(ctx).read(start, now.wall)
             val midnight = store.local(now.wall).toLocalDate().atStartOfDay(java.time.ZoneId.systemDefault())
                 .toInstant().toEpochMilli()

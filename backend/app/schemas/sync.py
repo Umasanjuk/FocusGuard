@@ -198,14 +198,70 @@ class Attempt(Day):
         }
 
 
+class StudyHistory(Record):
+    status: Literal["COMPLETED", "ABANDONED"]
+    subject_tag: str = Field(min_length=1, max_length=64, pattern=r"\S")
+    mode_id: str = Field(min_length=1, max_length=64, pattern=r"\S")
+    preset: str = Field(min_length=1, max_length=64, pattern=r"\S")
+    timing_integrity: Literal["MONOTONIC", "UNVERIFIED"]
+    started_at_utc_ms: StrictInt = Field(ge=0, le=253370764800000)
+    ended_at_utc_ms: StrictInt = Field(ge=0, le=253370764800000)
+    focus_minutes: StrictInt = Field(ge=5, le=180)
+    cycles: StrictInt = Field(ge=1, le=8)
+    break_minutes: StrictInt = Field(ge=0, le=60)
+    planned_focus_seconds: Seconds
+    actual_focus_seconds: Seconds
+    strike_tracking_available: Flag
+    distraction_strikes: Seconds
+    recall_total: Lives
+    recall_correct: Lives
+
+    @model_validator(mode="after")
+    def validate_history(self) -> Self:
+        focus = self.focus_minutes * 60
+        planned = focus * self.cycles
+        duration = self.ended_at_utc_ms - self.started_at_utc_ms
+        if self.planned_focus_seconds != planned or not 0 <= self.actual_focus_seconds <= planned:
+            raise ValueError("Invalid focus duration")
+        breaks = max(0, (self.actual_focus_seconds - 1) // focus)
+        if (
+            duration < 0
+            or duration + 5000
+            < (self.actual_focus_seconds + breaks * self.break_minutes * 60) * 1000
+        ):
+            raise ValueError("Invalid time range")
+        if self.status == "COMPLETED" and (
+            self.actual_focus_seconds != planned or self.timing_integrity != "MONOTONIC"
+        ):
+            raise ValueError("Completion requires verified focus")
+        if self.recall_correct > self.recall_total or (
+            self.status == "ABANDONED" and self.recall_total
+        ):
+            raise ValueError("Invalid recall totals")
+        if not self.strike_tracking_available and self.distraction_strikes:
+            raise ValueError("Unknown strike count")
+        return self
+
+
+class LimitPush(Limit):
+    reactivate: StrictBool = Field(default=False, exclude=True)
+
+    @model_validator(mode="after")
+    def explicit_revision(self) -> Self:
+        if self.reactivate and (self.deleted_at is not None or self.server_updated_at is None):
+            raise ValueError("Restore requires the observed tombstone revision")
+        return self
+
+
 class Push(BaseModel):
     model_config = ConfigDict(extra="forbid")
     user_id: UUID4 | None = None
     device_id: UUID4 | None = None
-    app_limits: list[Limit | Removal] = Field(default_factory=list, max_length=200)
+    app_limits: list[LimitPush | Removal] = Field(default_factory=list, max_length=200)
     focus_schedules: list[Schedule | Removal] = Field(default_factory=list, max_length=200)
     schedule_apps: list[Link | Removal] = Field(default_factory=list, max_length=200)
     daily_usage_logs: list[UsagePush] = Field(default_factory=list, max_length=200)
+    study_sessions: list[StudyHistory] = Field(default_factory=list, max_length=200)
     unlock_attempts: list[Attempt] = Field(default_factory=list, max_length=200)
 
     @model_validator(mode="before")
@@ -228,6 +284,7 @@ class Push(BaseModel):
             *self.schedule_apps,
             *self.daily_usage_logs,
             *self.unlock_attempts,
+            *self.study_sessions,
         ]
 
     @model_validator(mode="after")
@@ -244,6 +301,7 @@ class Receipt(BaseModel):
 
 
 class Delta(BaseModel):
+    has_more: bool | None = None
     question_bank: list[StudyQuestion]
     next_cursor: AwareDatetime
     app_limits: list[Limit]
@@ -251,3 +309,4 @@ class Delta(BaseModel):
     schedule_apps: list[Link]
     daily_usage_logs: list[Usage]
     unlock_attempts: list[Attempt]
+    study_sessions: list[StudyHistory]

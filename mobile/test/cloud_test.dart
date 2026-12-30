@@ -160,7 +160,7 @@ void main() {
     await db.close();
   });
 
-  for (final source in [2, 3, 4]) {
+  for (final source in [2, 3, 4, 5]) {
     test(
       'v$source upgrade preserves private and synced data plus accounting boundaries',
       () async {
@@ -232,7 +232,7 @@ void main() {
             'last_elapsed_ms': 777,
           });
         }
-        if (source == 4) {
+        if (source >= 4) {
           final window = uuid();
           await first.insert('focus_schedules', {
             'id': window,
@@ -262,10 +262,84 @@ void main() {
             'recorded_ms': 100,
           });
         }
+        if (source == 5) {
+          for (final status in ['COMPLETED', 'ABANDONED', 'WARNING']) {
+            final id = uuid();
+            await first.insert('study_sessions', {
+              'id': id,
+              'user_id': owner,
+              'subject_tag': 'Coding',
+              'mode_id': 'Ice Melt',
+              'preset': 'Quick Study',
+              'seed': 42,
+              'status': status,
+              'timing_integrity': 'MONOTONIC',
+              'focus_minutes': 25,
+              'cycles': 1,
+              'break_minutes': 0,
+              'recall_count': 0,
+              'started_at_utc_ms': 1700000000000,
+              'ended_at_utc_ms': status == 'WARNING' ? null : 1700001500000,
+            });
+            await first.insert('study_session_runtime', {
+              'session_id': id,
+              'boot_count': 1,
+              'last_elapsed_ms': 1500000,
+              'last_utc_ms': 1700001500000,
+              'elapsed_ms': 1500000,
+              'committed_focus_ms': 1500000,
+              'phase_end_utc_ms': 1700001500000,
+              'revision': 3,
+              'strikes': 0,
+            });
+            await first.insert('study_session_apps', {
+              'session_id': id,
+              'slot': 1,
+              'app_ref': 'example.notes',
+            });
+            if (status == 'COMPLETED') {
+              await first.insert('focus_xp_ledger', {
+                'session_id': id,
+                'reward_key': 'COMPLETION',
+                'points': 25,
+              });
+              await first.insert('study_recall_attempts', {
+                'session_id': id,
+                'slot': 1,
+                'question_id': note['id'],
+                'source_type': 'AI_STUDY_NOTE',
+              });
+            }
+          }
+          await first.insert('restriction_removals', {
+            'package_name': target.packageId,
+            'due_date': '2028-01-01',
+            'reason': 'Work/Study',
+          });
+          await first.insert('urgent_removal_tags', {
+            'package_name': 'other.example',
+            'removed_at': stamp,
+            'reason': 'Urgent',
+          });
+          await first.insert('local_reactivations', {
+            'package_name': 'other.readded',
+            'server_deleted': 1,
+          });
+        }
         final before = {
           for (final table in [
+            if (source == 5) ...[
+              'study_sessions',
+              'study_session_runtime',
+              'study_session_apps',
+              'study_recall_attempts',
+              'focus_xp_ledger',
+              'restriction_removals',
+              'urgent_removal_tags',
+              'local_reactivations',
+            ],
             if (source >= 3) 'tracking_session_state',
-            if (source == 4) ...[
+            if (source >= 4) ...[
               'schedule_apps',
               'focus_schedules',
               'enforcement_preferences',
@@ -288,12 +362,38 @@ void main() {
           bridge: vault,
         ).database;
         try {
-          expect(await upgraded.getVersion(), 5);
+          expect(await upgraded.getVersion(), 6);
           for (final entry in before.entries) {
             expect(
-              await upgraded.query(entry.key, orderBy: 'rowid'),
+              await upgraded.query(
+                entry.key,
+                columns: entry.key == 'study_sessions'
+                    ? entry.value.first.keys.toList()
+                    : null,
+                orderBy: 'rowid',
+              ),
               entry.value,
             );
+          }
+          if (source == 5) {
+            final sessions = await upgraded.query(
+              'study_sessions',
+              orderBy: 'rowid',
+            );
+            expect(sessions.map((r) => r['sync_status']), [
+              'PENDING',
+              'PENDING',
+              'LOCAL',
+            ]);
+            expect(
+              sessions.every(
+                (r) =>
+                    r['server_updated_at'] == null &&
+                    r['strike_tracking_available'] == 0,
+              ),
+              isTrue,
+            );
+            expect((await upgraded.query('focus_mode_unlocks')).length, 8);
           }
           expect((await upgraded.query(questions)).length, 601);
           expect(
@@ -366,7 +466,7 @@ void main() {
         bridge: vault,
       ).database;
       try {
-        expect(await migrated.getVersion(), 5);
+        expect(await migrated.getVersion(), 6);
         expect((await migrated.query('user_profile')).single['id'], owner);
         expect((await migrated.query('app_limits')).single['id'], rule['id']);
         expect((await migrated.query(questions)).length, 600);
@@ -556,6 +656,203 @@ void main() {
       expect((await db.query(logs)).single['used_seconds'], 99);
     },
   );
+  test(
+    'restore requires explicit review, survives rejection and clears only on receipt',
+    () async {
+      vault.value = jsonEncode({
+        'endpoint': endpoint,
+        'profile_id': owner,
+        'access_token': 'access',
+        'refresh_token': 'token',
+      });
+      final original = (await db.query('app_limits')).single;
+      await applyDelta(db, {
+        ...delta(),
+        'app_limits': [
+          {
+            ...original,
+            'domains': [],
+            'deleted_at': stamp,
+            'server_updated_at': stamp,
+          },
+        ],
+      });
+      await store.budget(target, 10, true, 5);
+      int status = 403, pushes = 0;
+      final service = SyncService(
+        AuthClient(
+          store,
+          MockClient((request) async {
+            if (request.url.path.endsWith('/pull')) {
+              return http.Response(jsonEncode(delta()), 200);
+            }
+            pushes++;
+            final body = jsonDecode(request.body) as Json;
+            final row = (body['app_limits'] as List).single as Json;
+            expect(row['reactivate'], true);
+            expect(row['server_updated_at'], stamp);
+            expect(row.containsKey('user_id'), false);
+            return http.Response(
+              jsonEncode({
+                'accepted_ids': [original['id']],
+                'id_remappings': {},
+              }),
+              status,
+            );
+          }),
+          endpoint: endpoint,
+        ),
+      );
+      await service.sync();
+      expect(pushes, 0);
+      final reviewed = (await service.restorations()).single;
+      for (final code in [403, 409]) {
+        status = code;
+        await expectLater(
+          service.restore(reviewed),
+          throwsA(isA<CloudError>().having((e) => e.status, 'status', code)),
+        );
+        expect(await service.restorations(), hasLength(1));
+      }
+      status = 200;
+      await service.restore(reviewed);
+      expect(await db.query('local_reactivations'), isEmpty);
+      expect((await db.query('app_limits')).single['sync_status'], 'SYNCED');
+      await expectLater(service.restore(reviewed), throwsA(isA<CloudError>()));
+      expect(pushes, 3);
+    },
+  );
+
+  test(
+    'another device accepts only a newer active revision and follows pagination',
+    () async {
+      final original = (await db.query('app_limits')).single;
+      await applyDelta(db, {
+        ...delta(),
+        'app_limits': [
+          {
+            ...original,
+            'domains': [],
+            'deleted_at': stamp,
+            'server_updated_at': stamp,
+          },
+        ],
+      });
+      await applyDelta(db, {
+        ...delta(),
+        'app_limits': [
+          {
+            ...original,
+            'deleted_at': null,
+            'domains': [],
+            'server_updated_at': stamp,
+          },
+        ],
+      });
+      expect((await store.overview()).budgets, isEmpty);
+      vault.value = jsonEncode({
+        'endpoint': endpoint,
+        'profile_id': owner,
+        'access_token': 'access',
+        'refresh_token': 'token',
+      });
+      const middle = '2026-12-01T00:00:01Z', end = '2026-12-01T00:00:02Z';
+      var calls = 0;
+      final service = SyncService(
+        AuthClient(
+          store,
+          MockClient((request) async {
+            expect(
+              request.url.queryParameters['since'],
+              calls == 0 ? stamp : middle,
+            );
+            return http.Response(
+              jsonEncode(
+                calls++ == 0
+                    ? {...delta(), 'next_cursor': middle, 'has_more': true}
+                    : {
+                        ...delta(),
+                        'next_cursor': end,
+                        'app_limits': [
+                          {...original, 'domains': [], 'server_updated_at': end}
+                            ..remove('deleted_at'),
+                        ],
+                      },
+              ),
+              200,
+            );
+          }),
+          endpoint: endpoint,
+        ),
+      );
+      await service.sync();
+      expect(calls, 2);
+      expect((await store.overview()).budgets.single.minutes, 5);
+      expect((await db.query('sync_metadata')).single['last_sync_cursor'], end);
+      await expectLater(
+        applyDelta(db, {
+          ...delta(),
+          'next_cursor': end,
+          'app_limits': [
+            {
+              ...original,
+              'user_id': uuid(),
+              'server_updated_at': end,
+              'domains': [],
+            },
+          ],
+        }),
+        throwsA(isA<CloudError>().having((e) => e.status, 'status', 403)),
+      );
+    },
+  );
+
+  test(
+    'stale offline edit loses to deletion and never becomes consent',
+    () async {
+      vault.value = jsonEncode({
+        'endpoint': endpoint,
+        'profile_id': owner,
+        'access_token': 'access',
+        'refresh_token': 'token',
+      });
+      final original = (await db.query('app_limits')).single;
+      var pushes = 0;
+      final service = SyncService(
+        AuthClient(
+          store,
+          MockClient((request) async {
+            if (request.url.path.endsWith('/push')) {
+              pushes++;
+              expect(request.body, isNot(contains('reactivate')));
+              return http.Response('{}', 409);
+            }
+            return http.Response(
+              jsonEncode({
+                ...delta(),
+                'app_limits': [
+                  {
+                    ...original,
+                    'domains': [],
+                    'deleted_at': stamp,
+                    'server_updated_at': stamp,
+                  },
+                ],
+              }),
+              200,
+            );
+          }),
+          endpoint: endpoint,
+        ),
+      );
+      await expectLater(service.sync(), throwsA(isA<CloudError>()));
+      await service.sync();
+      expect(pushes, 1);
+      expect(await service.restorations(), isEmpty);
+      expect((await store.overview()).budgets, isEmpty);
+    },
+  );
+
   test('offline and unauthenticated leave pending rules intact', () async {
     final client = MockClient(
       (_) async => throw const SocketException('offline'),

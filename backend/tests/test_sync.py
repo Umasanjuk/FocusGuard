@@ -508,3 +508,203 @@ async def test_deleted_before_first_sync(client, auth):
     await push(client, auth, **changes)
     delta = await pull(client, auth)
     assert all(delta[t][0]["deleted_at"] for t in changes)
+
+
+def study_row(start=1735344000000, **edits):
+    return dict(
+        dict(
+            id=uid(),
+            status="COMPLETED",
+            subject_tag="Math",
+            mode_id="Ice Melt",
+            preset="Pomodoro",
+            timing_integrity="MONOTONIC",
+            started_at_utc_ms=start,
+            ended_at_utc_ms=start + 1500000,
+            focus_minutes=10,
+            cycles=2,
+            break_minutes=5,
+            planned_focus_seconds=1200,
+            actual_focus_seconds=1200,
+            distraction_strikes=0,
+            strike_tracking_available=1,
+            recall_total=2,
+            recall_correct=1,
+        ),
+        **edits,
+    )
+
+
+async def test_session_replay_ownership_and_legacy(client, auth, payload):
+    row = study_row()
+    before = (await client.get(PULL, headers=auth)).json()["next_cursor"]
+    body = {"study_sessions": [row]}
+    assert (await client.post(PUSH, json=body)).status_code == 401
+    for _ in range(2):
+        res = await client.post(PUSH, headers=auth, json=body)
+        assert res.status_code == 200, res.text
+        assert res.json()["accepted_ids"] == [row["id"]]
+    data = (await client.get(PULL, headers=auth, params={"since": before})).json()
+    (saved,) = data["study_sessions"]
+    assert set(saved) == set(row) | {"user_id", "server_updated_at"}
+    assert saved["server_updated_at"] == data["next_cursor"]
+    other = await account(client, {**payload, "email": f"{uid()}@example.com"})
+    assert (await client.get(PULL, headers=other)).json()["study_sessions"] == []
+    assert (await client.post(PUSH, headers=other, json=body)).status_code == 403
+    assert (
+        await client.post(
+            PUSH, headers=other, json={"study_sessions": [study_row(user_id=saved["user_id"])]}
+        )
+    ).status_code == 403
+    row["mode_id"] = "Lunar Eclipse"
+    assert (await client.post(PUSH, headers=auth, json=body)).status_code == 409
+    assert (await client.get(PULL, headers=auth, params={"since": data["next_cursor"]})).json()[
+        "study_sessions"
+    ] == []
+    await push(client, auth, app_limits=[rule()])
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"status": "RUNNING"},
+        {"status": "WARNING"},
+        {"id": "00000000-0000-1000-8000-000000000000"},
+        {"actual_focus_seconds": 1201},
+        {"actual_focus_seconds": -1},
+        {"recall_total": 4},
+        {"recall_correct": 3},
+        {"xp": 100},
+        {"ended_at_utc_ms": 1},
+        {"study_session_apps": ["private"]},
+        {"distraction_strikes": 1, "strike_tracking_available": 0},
+    ],
+)
+async def test_bad_history(client, auth, edit):
+    res = await client.post(PUSH, headers=auth, json={"study_sessions": [study_row(**edit)]})
+    assert res.status_code == 422, res.text
+
+
+async def test_overlapping_study_insights(client, auth, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from app.api.v1 import companion
+
+    now = datetime(2024, 12, 28, 17, tzinfo=ZoneInfo("Asia/Kolkata"))
+    monkeypatch.setattr(companion, "local_now", lambda _: now)
+    start = int(now.timestamp() * 1000) - 3600000
+    await push(
+        client,
+        auth,
+        study_sessions=[study_row(start), study_row(start + 300000, strike_tracking_available=0)],
+    )
+    data = (await client.get("analytics/insights", headers=auth)).json()["study"]
+    assert data == dict(
+        weekly_focus_seconds=1800,
+        weekly_study_hours=0.5,
+        completed_sessions=2,
+        abandoned_sessions=0,
+        pure_focus_streak=0,
+        best_focus_mode="Ice Melt",
+        top_subject="Math",
+        distraction_strikes=None,
+        recall_accuracy_percent=50,
+    )
+
+
+@pytest.mark.parametrize("month,day", [(3, 10), (11, 3)])
+def test_study_midnight_dst(month, day):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from app.schemas.sync import StudyHistory
+    from app.services.study_insights import summarize
+
+    midnight = datetime(2024, month, day, tzinfo=ZoneInfo("America/New_York"))
+    row = StudyHistory(**study_row(int(midnight.timestamp() * 1000) - 300000))
+    assert summarize([row], midnight + timedelta(days=6, hours=4))["weekly_focus_seconds"] == 900
+
+
+async def test_study_history_cannot_be_changed_directly(client, auth, connection):
+    row = study_row()
+    await push(client, auth, study_sessions=[row])
+    for command in ["UPDATE study_sessions SET recall_correct=2", "DELETE FROM study_sessions"]:
+        with pytest.raises(IntegrityError):
+            async with connection.begin_nested():
+                await connection.execute(text(command + " WHERE id=:id"), {"id": row["id"]})
+    assert (await pull(client, auth))["study_sessions"][0]["recall_correct"] == 1
+
+
+def test_pure_streak_and_abandonment_are_independent_of_limit_streak():
+    from datetime import UTC, datetime, timedelta
+
+    from app.schemas.sync import StudyHistory
+    from app.services.study_insights import summarize
+
+    now = datetime(2024, 11, 10, 12, tzinfo=UTC)
+
+    def session(days, **values):
+        return StudyHistory(
+            **study_row(int((now - timedelta(days=days, hours=1)).timestamp() * 1000), **values)
+        )
+
+    rows = [session(1), session(2), session(3, strike_tracking_available=False)]
+    assert summarize(rows, now)["pure_focus_streak"] == 2
+    rows.append(
+        session(0, status="ABANDONED", actual_focus_seconds=300, recall_total=0, recall_correct=0)
+    )
+    insights = summarize(rows, now)
+    assert insights["abandoned_sessions"] == 1
+    assert insights["weekly_focus_seconds"] == 3900
+    assert insights["pure_focus_streak"] == 0
+
+
+async def test_explicit_limit_restore(client, auth, payload, connection):
+    batch = rules()
+    await push(client, auth, **batch)
+    original = (await pull(client, auth))["app_limits"][0]
+    await push(client, auth, app_limits=[dict(original, deleted_at="2025-01-01T00:00:00Z")])
+    deleted = await pull(client, auth)
+    stamp = deleted["app_limits"][0]["server_updated_at"]
+    await push(client, auth, 409, app_limits=[original])
+    restore = dict(original, server_updated_at=stamp, daily_limit_minutes=12)
+    await push(client, auth, 409, app_limits=[restore])
+    restore["reactivate"] = True
+    await push(client, auth, 422, app_limits=[dict(restore, server_updated_at=None)])
+    other = await account(client, dict(payload, email="other@example.org"))
+    await push(
+        client, other, 403, app_limits=[{k: v for k, v in restore.items() if k != "user_id"}]
+    )
+    with pytest.raises(IntegrityError):
+        async with connection.begin_nested():
+            await connection.execute(
+                text("UPDATE app_limits SET deleted_at=NULL WHERE id=:id"), {"id": original["id"]}
+            )
+    await push(client, auth, app_limits=[restore])
+    remote = await pull(client, auth, deleted["next_cursor"])
+    assert remote["next_cursor"] > deleted["next_cursor"]
+    assert remote["schedule_apps"] == []
+    (active,) = remote["app_limits"]
+    assert active["daily_limit_minutes"] == 12 and "deleted_at" not in active
+    await push(client, auth, app_limits=[dict(active, deleted_at=stamp)])
+    await push(client, auth, 409, app_limits=[restore])
+    assert (await pull(client, auth))["app_limits"][0]["deleted_at"] != stamp
+
+
+async def test_pull_global_page_boundary(client, auth):
+    await push(client, auth, **rules(), daily_usage_logs=[day()])
+    seen = []
+    params = {"limit": 1}
+    for index in range(4):
+        res = await client.get(PULL, headers=auth, params=params)
+        assert res.status_code == 200
+        page = res.json()
+        (row,) = [r for rows in page.values() if isinstance(rows, list) for r in rows]
+        seen.append(row["id"])
+        assert page["next_cursor"] == row["server_updated_at"]
+        assert bool(page.get("has_more")) == (index < 3)
+        params["since"] = page["next_cursor"]
+    assert len(set(seen)) == 4
+    for size in [0, 201]:
+        assert (await client.get(PULL, headers=auth, params={"limit": size})).status_code == 422

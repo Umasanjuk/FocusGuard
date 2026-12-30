@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from sqlalchemy import func, select
 
 from app.models import AppLimit, DailyUsageLog, FocusSchedule, Question, ScheduleApp, UnlockAttempt
+from app.services.study_insights import study_insights
 
 from .deps import CurrentUser, Database
 
@@ -162,5 +163,6 @@ async def insights(user: CurrentUser, db: Database):
         ],
         quiz_accuracy=grades,
         current_focus_streak=streak,
+        study=await study_insights(db, user.id, now),
         late_night_flags=[dict(night=k, attempts=v) for k, v in sorted(nights.items()) if v >= 2],
     )

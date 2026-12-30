@@ -16,6 +16,13 @@ class FocusApplication : Application() {
         android.os.SystemClock.uptimeMillis())
     val worker by lazy { Handler(HandlerThread("focus-storage").apply { start() }.looper) }
     val ui by lazy { Handler(Looper.getMainLooper()) }
+    val study by lazy { com.focusguard.app.study.StudyEffects(this) }
+    override fun onCreate() {
+        super.onCreate()
+        worker.post {
+            if (getDatabasePath(FILE).exists()) study.refresh(false)
+        }
+    }
     val enforcement by lazy { com.focusguard.app.enforcement.EnforcementCoordinator(this) }
     val icons by lazy { com.focusguard.app.data.AppIconRepository(this) }
     val diagnostics by lazy { com.focusguard.app.data.TrackingDiagnostics(this) }
@@ -32,7 +39,7 @@ class FocusApplication : Application() {
             val db = SQLiteDatabase.openDatabase(file.path, null,
                 SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING)
             try {
-                check(db.version == 5)
+                check(db.version == 6)
                 db.rawQuery("PRAGMA busy_timeout=5000", null).use { check(it.moveToFirst()) }
                 db.setForeignKeyConstraintsEnabled(true)
                 db.execSQL("PRAGMA recursive_triggers=ON")
@@ -45,6 +52,7 @@ class FocusApplication : Application() {
 
     fun erase() {
         check(Looper.myLooper() == worker.looper)
+        study.erase()
         opened?.close()
         opened = null
         if (getDatabasePath(FILE).exists()) check(deleteDatabase(FILE))

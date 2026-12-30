@@ -13,6 +13,7 @@ class ProtectedPackageRegistry(private val reserved: Set<String>) {
         private val excluded =
             setOf(
                 "android",
+                "com.focusguard.app",
                 "com.android.systemui",
                 "com.android.settings",
                 "com.android.phone",
@@ -21,6 +22,13 @@ class ProtectedPackageRegistry(private val reserved: Set<String>) {
                 "com.android.emergency",
                 "com.android.server.telecom",
                 "com.android.contacts",
+                "com.google.android.contacts",
+                "com.android.cellbroadcastreceiver",
+                "com.google.android.cellbroadcastreceiver",
+                "com.google.android.apps.emergencyassist",
+                "com.android.emergencydialer",
+                "com.android.intentresolver",
+                "com.google.android.intentresolver",
                 "com.android.permissioncontroller",
                 "com.google.android.permissioncontroller",
                 "com.android.packageinstaller",
@@ -43,7 +51,9 @@ class ProtectedPackageRegistry(private val reserved: Set<String>) {
             val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             val pm = ctx.packageManager
             for (intent in
-                listOf(launcher, Intent(Settings.ACTION_SETTINGS), Intent(Intent.ACTION_DIAL))) {
+                listOf(launcher, Intent(Settings.ACTION_SETTINGS), Intent(Intent.ACTION_DIAL),
+                    Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:")),
+                    Intent(Intent.ACTION_PICK).setType(android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE))) {
                 for (entry in pm.queryIntentActivities(intent, 0)) packages.add(
                     entry.activityInfo.packageName
                 )

@@ -1,4 +1,7 @@
 import '../study_mode/focus_page.dart';
+import '../study_mode/study_insights.dart';
+import '../study_mode/focus_interruption_controller.dart';
+import '../../shared/widgets/hold_action.dart';
 import '../study_mode/study_controller.dart';
 import '../permissions/usage_diagnostics.dart';
 import '../cloud/cloud_page.dart';
@@ -14,6 +17,66 @@ class Home extends ConsumerStatefulWidget {
 
 class _HomeState extends ConsumerState<Home> {
   int tab = 0;
+  static const channel = AndroidFocusInterruptionController.channel;
+  @override
+  void initState() {
+    super.initState();
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'studyRoute') await routeStudy();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) routeStudy();
+    });
+  }
+
+  Future<void> routeStudy() async {
+    String? target;
+    try {
+      target = await channel.invokeMethod<String>('consumeStudyRoute');
+    } catch (_) {
+      return;
+    }
+    if (!mounted || target == null) return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    setState(() => tab = 1);
+    if (target == 'exit') {
+      final c = ref.read(focusController);
+      await showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        builder: (sheet) => SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ListenableBuilder(
+            listenable: c,
+            builder: (_, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (c.display?.active == true)
+                  HoldAction('Emergency Exit', () {
+                    Navigator.pop(sheet);
+                    c.checkpoint(exit: true);
+                  })
+                else
+                  Text(c.busy ? 'Checking your session…' : 'No active session'),
+                TextButton(
+                  onPressed: () => Navigator.pop(sheet),
+                  child: const Text('Return to Study'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    channel.setMethodCallHandler(null);
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = widget.state;
@@ -89,6 +152,7 @@ class _HomeState extends ConsumerState<Home> {
       ),
       body: RefreshIndicator(
         onRefresh: () async {
+          ref.invalidate(studyData);
           ref.invalidate(today);
           await ref.read(today.future);
         },
@@ -270,6 +334,8 @@ class Insights extends StatelessWidget {
     final date = DateTime.parse(s.day);
     return Body([
       const Heading('Last seven days', 'Your patterns'),
+      const StudyInsights(),
+      space,
       Sheet([
         Text(duration(total), style: Theme.of(context).textTheme.headlineLarge),
         const Text('Recorded app use'),

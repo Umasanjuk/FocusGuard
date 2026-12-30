@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import AwareDatetime
 
 from app.schemas.sync import Delta, Push, Receipt
@@ -30,5 +30,9 @@ async def push(batch: Push, service: Service) -> Receipt:
 
 
 @router.get("/pull", response_model_exclude_none=True)
-async def pull(service: Service, since: AwareDatetime | None = None) -> Delta:
-    return await service.pull(since)
+async def pull(
+    service: Service,
+    since: AwareDatetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 200,
+) -> Delta:
+    return await service.pull(since, limit)

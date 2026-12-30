@@ -35,6 +35,11 @@ class EnforcementCoordinator(private val context: Context) {
         }
     }
 
+    fun studyBlock(store: FocusStore, pkg: String): com.focusguard.app.study.StudyPhase? {
+        val phase = store.studyRuntime.phase(store.now()) ?: return null
+        return phase.takeIf { EnforcementPlanner.studyBlocks(pkg, it, ProtectedPackageRegistry.current(context)) }
+    }
+
     fun changed(store: FocusStore) {
         refresh(store)
     }

@@ -30,7 +30,7 @@ async def profile(conn, **changes):
 
 async def test_schema_and_seed(connection):
     assert (await connection.scalar(text("SHOW server_version_num"))).startswith("16")
-    assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == "0005"
+    assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == "0007"
     tables = await connection.scalars(
         text("SELECT tablename FROM pg_tables WHERE schemaname='public'")
     )

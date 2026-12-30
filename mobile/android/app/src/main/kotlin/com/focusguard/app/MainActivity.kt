@@ -1,6 +1,8 @@
 package com.focusguard.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import com.focusguard.app.study.StudyEffects
 import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
@@ -32,11 +34,38 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
+    private var phoneResult: MethodChannel.Result? = null
+    private fun route(intent: Intent?): String? = when (intent?.action) {
+        StudyEffects.EXIT -> "exit"
+        StudyEffects.RETURN, "android.app.action.AUTOMATIC_ZEN_RULE" -> "focus"
+        else -> null
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (route(intent) != null) channel?.invokeMethod("studyRoute", null)
+    }
+
     private var picker: MethodChannel.Result? = null
 
     @Deprecated("FlutterActivity forwards activity results")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 4232) {
+            val callback = phoneResult ?: return
+            phoneResult = null
+            val picked = data?.data
+            if (resultCode != RESULT_OK || picked == null) return callback.success(false)
+            host.worker.post {
+                val saved = runCatching { host.study.contacts.save(picked) }
+                host.ui.post {
+                    if (saved.isSuccess) callback.success(true)
+                    else callback.error("contact", "Cannot save this phone number", null)
+                }
+            }
+            return
+        }
         if (requestCode != 4231) return
         val result = picker ?: return
         picker = null
@@ -68,6 +97,34 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "consumeStudyRoute") {
+            val pending = route(intent)
+            if (pending != null) intent.action = null
+            return result.success(pending)
+        }
+        if (call.method == "chooseParent") {
+            if (phoneResult != null || picker != null || call.arguments != true)
+                return result.error("contact","Confirm the encrypted local shortcut first",null)
+            phoneResult = result
+            runCatching {
+                startActivityForResult(Intent(Intent.ACTION_PICK).setType(
+                    android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE),4232)
+            }.onFailure {
+                phoneResult = null
+                result.error("contact","No phone picker available",null)
+            }
+            return
+        }
+        if (call.method == "dialParent") {
+            host.worker.post {
+                val dial = runCatching { host.study.contacts.dialIntent() }.getOrNull()
+                host.ui.post {
+                    if (dial != null && runCatching { startActivity(dial) }.isSuccess) result.success(null)
+                    else result.error("dial","Dialer unavailable. Pick the number again.",null)
+                }
+            }
+            return
+        }
         if (call.method == "pickNote") {
             if (picker != null) return result.error("busy","Picker already open",null)
             picker = result
@@ -101,6 +158,13 @@ class MainActivity : FlutterActivity() {
                         val value = (call.arguments as? String)?.let { ContactVault.session(it, true) }
                         check(app.getSharedPreferences("cloud", MODE_PRIVATE).edit().putString("session", value).commit())
                         null
+                    }
+                    "studyEffects" -> {
+                        val args = call.arguments as? Map<*,*>
+                        if (args?.get("clear") == true) app.study.contacts.clear()
+                        if (args?.get("enabled") is Boolean)
+                            app.study.zen.configure(args["enabled"] == true, args["repeat"] == true)
+                        app.study.refresh(args?.get("invalidate") == true)
                     }
                     "studyClock" -> {
                         val id = call.arguments as? String
@@ -245,6 +309,13 @@ class MainActivity : FlutterActivity() {
                     startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, self))
                 }.getOrElse { startActivity(list) }
             }
+            "policy" -> startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            "promotion" -> if (Build.VERSION.SDK_INT >= 36) {
+                try {
+                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE,packageName))
+                } catch (_: ActivityNotFoundException) { openSetting("notifications") }
+            } else openSetting("notifications")
             "notifications" -> {
                 if (Build.VERSION.SDK_INT >= 33 && !getPreferences(0).getBoolean("asked", false)) {
                     getPreferences(0).edit().putBoolean("asked", true).apply()

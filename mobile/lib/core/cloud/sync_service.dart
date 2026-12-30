@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import 'auth_client.dart';
+import 'study_sync.dart';
 
 typedef RowData = Map<String, Object?>;
 const rules = ['app_limits', 'focus_schedules', 'schedule_apps'];
@@ -42,6 +43,112 @@ class SyncService {
   Future<void> sync() => _running ??= _sync().whenComplete(() {
     _running = null;
   });
+
+  // Parent rows may have been edited after their links. Apply the complete
+  // delta in dependency order and commit the cursor only after the last page.
+  Future<Json> _pull([String? cursor]) async {
+    final result = <String, dynamic>{};
+    do {
+      final page =
+          await auth.call(
+                cursor == null
+                    ? 'sync/pull'
+                    : 'sync/pull?since=${Uri.encodeQueryComponent(cursor)}',
+              )
+              as Json;
+      final next = page['next_cursor'] as String;
+      if (cursor != null &&
+          (DateTime.parse(next).isBefore(DateTime.parse(cursor)) ||
+              (page['has_more'] == true &&
+                  !DateTime.parse(next).isAfter(DateTime.parse(cursor))))) {
+        throw const CloudError(409);
+      }
+      for (final entry in page.entries) {
+        if (entry.value is List) {
+          final rows = result.putIfAbsent(entry.key, () => <dynamic>[]) as List;
+          rows.addAll(entry.value as List);
+        }
+      }
+      cursor = next;
+      result['next_cursor'] = next;
+      if (page['has_more'] != true) return result;
+    } while (true);
+  }
+
+  Future<List<RowData>> restorations() async {
+    final db = await auth.store.database;
+    return db.rawQuery(
+      '''SELECT a.* FROM app_limits a JOIN local_reactivations l
+      USING(package_name) WHERE l.server_deleted=1 AND a.deleted_at IS NULL
+      AND a.sync_status='PENDING' ORDER BY a.app_label''',
+    );
+  }
+
+  Future<void> restore(RowData reviewed) async {
+    final db = await auth.store.database;
+    if (reviewed['server_updated_at'] == null ||
+        !(await restorations()).any((row) => mapEquals(row, reviewed))) {
+      throw const CloudError(409);
+    }
+    final Json response;
+    try {
+      response =
+          await auth.call(
+                'sync/push',
+                body: {
+                  'app_limits': [
+                    {...wire('app_limits', reviewed, {}), 'reactivate': true},
+                  ],
+                },
+              )
+              as Json;
+    } on CloudError catch (e) {
+      if (e.status == 409) {
+        // Older clients could have advanced their cursor past a newer deletion.
+        // Refresh the marker only. Never retry the restore without a new review.
+        final latest = await _pull();
+        for (final row in (latest['app_limits'] as List).cast<Json>()) {
+          if (row['id'] != reviewed['id']) continue;
+          if (row['user_id'] != reviewed['user_id']) {
+            throw const CloudError(403);
+          }
+          if (row['deleted_at'] != null) {
+            await db.update(
+              'app_limits',
+              {'server_updated_at': row['server_updated_at']},
+              where:
+                  'id=? AND server_updated_at=? AND package_name IN ($_localOnly)',
+              whereArgs: [reviewed['id'], reviewed['server_updated_at']],
+            );
+          }
+        }
+      }
+      rethrow;
+    }
+    if (!listEquals(response['accepted_ids'] as List, [reviewed['id']]) ||
+        (response['id_remappings'] as Json).isNotEmpty) {
+      throw const CloudError(409);
+    }
+    await db.transaction((tx) async {
+      final current = (await tx.query(
+        'app_limits',
+        where: 'id=?',
+        whereArgs: [reviewed['id']],
+      )).firstOrNull;
+      if (!mapEquals(current, reviewed)) return;
+      await tx.delete(
+        'local_reactivations',
+        where: 'package_name=?',
+        whereArgs: [reviewed['package_name']],
+      );
+      await tx.update(
+        'app_limits',
+        {'sync_status': 'SYNCED'},
+        where: 'id=?',
+        whereArgs: [reviewed['id']],
+      );
+    });
+  }
 
   Future<void> _sync() async {
     if (await auth.session() == null) return;
@@ -104,7 +211,7 @@ class SyncService {
         if (e.status == 409) {
           // Refresh revisions for retry while retaining unsent local edits.
           // Leave the cursor unchanged so the normal pull still receives all deltas.
-          final latest = await auth.call('sync/pull') as Json;
+          final latest = await _pull();
           await db.transaction((t) async {
             for (final name in rules) {
               for (final rule in (latest[name] as List<dynamic>).cast<Json>()) {
@@ -112,6 +219,12 @@ class SyncService {
                 if (name == 'app_limits' &&
                     deleted != null &&
                     await _keepLocal(t, rule['package_name'])) {
+                  await t.update(
+                    name,
+                    {'server_updated_at': rule['server_updated_at']},
+                    where: 'id=?',
+                    whereArgs: [rule['id']],
+                  );
                   continue;
                 }
                 await t.update(
@@ -197,15 +310,22 @@ class SyncService {
       offset += chunk.length;
     }
     final cursor = meta['last_sync_cursor'] as String?;
-    final delta =
-        await auth.call(
-              cursor == null
-                  ? 'sync/pull'
-                  : 'sync/pull?since=${Uri.encodeQueryComponent(cursor)}',
-            )
-            as Json;
+    // Earlier v6 builds could advance past a deletion without storing
+    // its stamp during an in-flight re-add. Recover the authoritative rule.
+    final missing = (await restorations()).any(
+      (r) => r['server_updated_at'] == null,
+    );
+    final delta = await _pull(missing ? null : cursor);
     await applyDelta(db, delta);
     await auth.store.bridge.rulesChanged();
+    // Older servers reject unknown push keys. Negotiate via their pull shape.
+    if (delta['study_sessions'] is List && await sendStudy(auth, db)) {
+      final latest = await _pull(delta['next_cursor'] as String);
+      await applyDelta(db, latest);
+      if (rules.any((key) => (latest[key] as List).isNotEmpty)) {
+        await auth.store.bridge.rulesChanged();
+      }
+    }
   }
 
   RowData wire(String table, RowData row, Map<String, String> aliases) {
@@ -267,7 +387,16 @@ Future<void> applyDelta(Database db, Json delta) => db.transaction((t) async {
       if (rules.contains(table) &&
           existing?['deleted_at'] != null &&
           data['deleted_at'] == null) {
-        continue;
+        final prior = existing?['server_updated_at'] as String?;
+        if (table != 'app_limits' ||
+            prior == null ||
+            existing?['sync_status'] != 'SYNCED' ||
+            !DateTime.parse(
+              data['server_updated_at'] as String,
+            ).isAfter(DateTime.parse(prior))) {
+          continue;
+        }
+        data['deleted_at'] = null;
       }
       if (table == questions) {
         if (data['source_type'] != 'AI_STUDY_NOTE' ||
@@ -278,6 +407,12 @@ Future<void> applyDelta(Database db, Json delta) => db.transaction((t) async {
       if (table == 'app_limits') {
         if (data['deleted_at'] != null) {
           if (await _keepLocal(t, data['package_name'])) {
+            await t.update(
+              table,
+              {'server_updated_at': data['server_updated_at']},
+              where: 'id=?',
+              whereArgs: [key],
+            );
             continue;
           }
           data.addAll({
@@ -296,6 +431,19 @@ Future<void> applyDelta(Database db, Json delta) => db.transaction((t) async {
           'next_extension',
         ]) {
           data.putIfAbsent(k, () => null);
+        }
+        // A restore on another device (or a lost receipt) supersedes
+        // the local-only marker. Never replay that edit as an ordinary push.
+        if (data['deleted_at'] == null &&
+            existing != null &&
+            await t.delete(
+                  'local_reactivations',
+                  where: 'package_name=? AND server_deleted=1',
+                  whereArgs: [data['package_name']],
+                ) >
+                0) {
+          await t.update(table, data, where: 'id=?', whereArgs: [key]);
+          continue;
         }
         if (existing == null) {
           data['tracking_since_ms'] = DateTime.now().millisecondsSinceEpoch;
@@ -329,6 +477,7 @@ Future<void> applyDelta(Database db, Json delta) => db.transaction((t) async {
       }
     }
   }
+  await mergeStudy(t, owner, delta);
   await t.update('sync_metadata', {'last_sync_cursor': next});
 });
 

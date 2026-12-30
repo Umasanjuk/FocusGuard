@@ -189,6 +189,71 @@ class LockOverlayManager(private val ctx: Context) {
 
         button("Open App Info", press = appInfo)
 
+        return attach(panel, bg, key)
+    }
+
+    fun showStudy(pkg: String, session: String, subject: String, back: () -> Unit, exit: () -> Unit): Boolean {
+        val key = listOf("study",session,pkg)
+        if (visible && rendered == key) return true
+        hide()
+        failure = null
+        val panel = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(36), dp(28), dp(36))
+        }
+        val ivory = Color.parseColor("#FAF8F0")
+        val sage = Color.parseColor("#C1DEC9")
+        halo(panel, sage)
+        fun label(copy: String, size: Int) {
+            panel.addView(TextView(ctx).apply {
+                text = copy
+                textSize = size.toFloat()
+                gravity = Gravity.CENTER
+                setTextColor(ivory)
+                setPadding(0, dp(10), 0, dp(10))
+            })
+        }
+        label("FOCUSGUARD    /    STUDY",14)
+        label(subject,32)
+        label("This app is outside your Study Apps. Take a breath and return to your session.",18)
+        fun control(copy: String) = Button(ctx).apply {
+            isAllCaps = false
+            text = copy
+            textSize = 18f
+            minHeight = dp(56)
+            setTextColor(Color.parseColor("#162E2C"))
+            background = GradientDrawable().apply { setColor(sage); cornerRadius = dp(20).toFloat() }
+            panel.addView(this, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(14) })
+        }
+        control("Return to Study").setOnClickListener { back() }
+        val hold = control("Hold 3 seconds to exit")
+        val confirm = Runnable {
+            if (hold.isAttachedToWindow && hold.isPressed && rendered == key) exit()
+        }
+        hold.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    v.postDelayed(confirm,3000)
+                }
+                MotionEvent.ACTION_MOVE -> if (event.x < 0 || event.y < 0 ||
+                    event.x >= v.width || event.y >= v.height) {
+                    v.isPressed = false
+                    v.removeCallbacks(confirm)
+                }
+                else -> {
+                    v.isPressed = false
+                    v.removeCallbacks(confirm)
+                }
+            }
+            true
+        }
+        hold.setOnClickListener { back() } // Accessible tap opens Flutter's exit confirmation path.
+        return attach(panel,Color.parseColor("#152222"),key)
+    }
+
+    private fun attach(panel: LinearLayout, bg: Int, key: List<Any?>): Boolean {
         val view = root ?: ScrollView(ctx).apply {
             isFillViewport = true
             isClickable = true

@@ -16,7 +16,7 @@ class SyncIdentity(Registry):
     entity: Mapped[str]
     __table_args__ = (
         CheckConstraint(
-            "entity IN ('app_limits','focus_schedules','schedule_apps','daily_usage_logs','unlock_attempts')",
+            "entity IN ('app_limits','focus_schedules','schedule_apps','daily_usage_logs','unlock_attempts','study_sessions')",
             name="entity",
         ),
         Index("ix_sync_identity_owner", "user_id", "canonical_id"),

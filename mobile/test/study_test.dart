@@ -67,22 +67,26 @@ void main() {
       expect(s.committed, b.committed);
     }
   });
-  testWidgets('five scenes, reduced motion and non-repeating surprise', (
+  testWidgets('fourteen scenes, reduced motion and non-repeating surprise', (
     t,
   ) async {
-    expect(upcoming.length, 9);
-    expect(scenes.length, 5);
+    expect(scenes.toSet().length, 14);
     for (final name in scenes) {
       final pick = surprise(name, Random(7), previousSession: scenes.last);
-      expect(scenes, contains(pick));
+      expect(packs.first.modes, contains(pick));
       expect(pick, isNot(name));
       expect(pick, isNot(scenes.last));
-      for (final x in [0.0, 0.5, 1.0]) {
+      for (final state in SceneState.values) {
+        final x = state == SceneState.completed
+            ? 1.0
+            : state == SceneState.failed
+            ? 0.0
+            : 0.5;
         await t.pumpWidget(
           MaterialApp(
             home: Scaffold(
               body: LivingScene(
-                FocusSceneController(name, 32, x, SceneState.running),
+                FocusSceneController(name, 32, x, state),
                 animate: false,
               ),
             ),
@@ -120,7 +124,7 @@ void main() {
     }
     expect(calls, 1);
   });
-  group('offline v5', () {
+  group('offline v6', () {
     sqfliteFfiInit();
     late AppDatabase api;
     late ClockBridge bridge;

@@ -10,6 +10,7 @@ from app.models import (
     FocusSchedule,
     Question,
     ScheduleApp,
+    StudySession,
     UnlockAttempt,
     UserProfile,
 )
@@ -24,6 +25,7 @@ from app.schemas.sync import (
     Removal,
     Rule,
     Schedule,
+    StudyHistory,
     SyncConflict,
     SyncForbidden,
     Usage,
@@ -65,6 +67,11 @@ class SyncService:
             return
         values = item.model_dump(exclude={"id", "user_id", "deleted_at", "server_updated_at"})
         values.update(key)
+        if isinstance(item, Limit) and item.reactivate:
+            if not old or old.id != item.id or old.deleted_at is None:
+                raise SyncConflict("Expected a deleted canonical limit")
+            await self.store.restore_limit(item.id, item.server_updated_at, values)
+            return
         if old:
             if old.deleted_at is not None:
                 raise SyncConflict("Rule was deleted")
@@ -197,6 +204,18 @@ class SyncService:
                 await self.grade(item)
             for key, log in snapshots:
                 await self.store.restrict(key, log)
+            for session in batch.study_sessions:
+                values = session.model_dump(exclude={"user_id", "server_updated_at"})
+                previous = await self.store.identify(StudySession, session.id)
+                if previous is not None:
+                    if any(getattr(previous, k) != v for k, v in values.items()):
+                        raise SyncConflict("Study history is immutable")
+                    continue
+                if session.ended_at_utc_ms > int(
+                    (datetime.now(UTC) + timedelta(minutes=5)).timestamp() * 1000
+                ):
+                    raise SyncConflict("Future study session")
+                self.db.add(StudySession(user_id=self.user.id, **values))
             result = Receipt(accepted_ids=[r.id for r in rows], id_remappings=self.store.remap)
             await self.db.commit()
             return result
@@ -206,8 +225,9 @@ class SyncService:
                 raise SyncForbidden from exc
             raise SyncConflict("Database rejected inconsistent records") from exc
 
-    async def pull(self, since: datetime | None) -> Delta:
+    async def pull(self, since: datetime | None, limit: int = 200) -> Delta:
         upper = await self.store.lock(read=True)
+        upper, more = await self.store.page_end(since, upper, limit)
 
         async def changes(table, dto):
             return [
@@ -216,6 +236,8 @@ class SyncService:
 
         result = Delta(
             next_cursor=upper,
+            has_more=more,
+            study_sessions=await changes(StudySession, StudyHistory),
             question_bank=await changes(Question, StudyQuestion),
             app_limits=await changes(AppLimit, Limit),
             focus_schedules=await changes(FocusSchedule, Schedule),

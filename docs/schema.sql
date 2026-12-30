@@ -487,3 +487,50 @@ WHEN NOT EXISTS (SELECT 1 FROM study_sessions WHERE id=NEW.session_id AND status
 BEGIN
     SELECT RAISE(ABORT, 'Unverified focus session');
 END;
+
+-- Version 6
+-- v5 included timer-only installs, so zero historical strikes are unknown.
+ALTER TABLE study_sessions ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'LOCAL' CHECK(sync_status IN ('LOCAL','PENDING','SYNCED'));
+ALTER TABLE study_sessions ADD COLUMN server_updated_at TEXT;
+ALTER TABLE study_sessions ADD COLUMN strike_tracking_available INTEGER NOT NULL DEFAULT 0 CHECK(strike_tracking_available IN (0,1));
+UPDATE study_sessions SET sync_status='PENDING',strike_tracking_available=EXISTS(
+    SELECT 1 FROM study_session_runtime r WHERE r.session_id=study_sessions.id AND r.strikes>0)
+    WHERE status IN ('COMPLETED','ABANDONED');
+CREATE TRIGGER trg_study_terminal AFTER UPDATE OF status ON study_sessions
+WHEN OLD.status IN ('RUNNING','WARNING') AND NEW.status IN ('COMPLETED','ABANDONED')
+BEGIN
+    UPDATE study_sessions SET sync_status='PENDING' WHERE id=NEW.id;
+END;
+CREATE TABLE focus_mode_unlocks (
+    user_id TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE,
+    mode_id TEXT NOT NULL,
+    PRIMARY KEY(user_id,mode_id)
+);
+CREATE VIEW earned_focus_modes AS
+SELECT p.id AS user_id,m.mode_id FROM user_profile p CROSS JOIN (
+    SELECT 'Sprout to Bonsai' AS mode_id,0 AS threshold
+    UNION ALL SELECT 'Ice Melt' AS mode_id,0 AS threshold
+    UNION ALL SELECT 'Campfire Blaze' AS mode_id,0 AS threshold
+    UNION ALL SELECT 'Desert Hourglass' AS mode_id,0 AS threshold
+    UNION ALL SELECT 'Lunar Eclipse' AS mode_id,0 AS threshold
+    UNION ALL SELECT 'Beeswax Candle' AS mode_id,25 AS threshold
+    UNION ALL SELECT 'Matcha / Tea Steep' AS mode_id,25 AS threshold
+    UNION ALL SELECT 'Storm Lantern Charge' AS mode_id,25 AS threshold
+    UNION ALL SELECT 'Cozy Cabin Build' AS mode_id,75 AS threshold
+    UNION ALL SELECT 'Origami Crane' AS mode_id,75 AS threshold
+    UNION ALL SELECT 'Paper Boat Voyage' AS mode_id,75 AS threshold
+    UNION ALL SELECT 'Alchemist Potion' AS mode_id,150 AS threshold
+    UNION ALL SELECT 'Snow Globe Calm' AS mode_id,150 AS threshold
+    UNION ALL SELECT 'Blank Sketch to Canvas' AS mode_id,150 AS threshold
+) m WHERE m.threshold<=COALESCE((SELECT sum(l.points) FROM focus_xp_ledger l
+    JOIN study_sessions s ON s.id=l.session_id WHERE s.user_id=p.id
+    AND s.status='COMPLETED' AND s.timing_integrity='MONOTONIC'),0);
+INSERT INTO focus_mode_unlocks SELECT * FROM earned_focus_modes;
+CREATE TRIGGER trg_starter_modes AFTER INSERT ON user_profile
+BEGIN
+    INSERT OR IGNORE INTO focus_mode_unlocks SELECT * FROM earned_focus_modes WHERE user_id=NEW.id;
+END;
+CREATE TRIGGER trg_unlock_modes AFTER INSERT ON focus_xp_ledger
+BEGIN
+    INSERT OR IGNORE INTO focus_mode_unlocks SELECT * FROM earned_focus_modes;
+END;

@@ -19,6 +19,7 @@ class _CloudState extends ConsumerState<CloudPage> {
   bool busy = false, linked = false;
   String message = 'Checking this device…';
   List<Json> notes = [];
+  List<RowData> restores = [];
   @override
   void initState() {
     super.initState();
@@ -55,7 +56,7 @@ class _CloudState extends ConsumerState<CloudPage> {
         0 => 'Configure a secure cloud endpoint for this build.',
         401 => 'Please sign in again.',
         403 => 'This cloud account does not match your local profile.',
-        409 => 'Account or sync conflict. Your local records are preserved.',
+        409 => 'Conflict. Tap Sync Now to review the latest cloud changes.',
         413 => 'Choose a file under 10 MiB.',
         422 =>
           'Check your details or file format. Use at least 12 characters for a new password.',
@@ -79,14 +80,43 @@ class _CloudState extends ConsumerState<CloudPage> {
     await service.sync();
     if (mounted) ref.invalidate(today);
     notes = (await auth.call('study-notes') as List<dynamic>).cast<Json>();
-    final local = await (await auth.store.database).query(
-      'local_reactivations',
-      where: 'server_deleted=1',
-      limit: 1,
-    );
-    return local.isEmpty
+    restores = await service.restorations();
+    return restores.isEmpty
         ? 'Up to date'
-        : 'Sync complete. Re-added limits previously removed from the cloud stay on this device.';
+        : 'Re-added limits stay on this device until you restore them to the cloud.';
+  }
+
+  Future<void> confirmRestore(RowData row) async {
+    final revision = row['server_updated_at'] as String?;
+    if (revision == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('Restore ${row['app_label']}?'),
+        content: Text(
+          'Cloud deletion: ${DateTime.parse(revision).toLocal()}. '
+          'Sync this ${row['daily_limit_minutes']}-minute limit to your devices? '
+          'Old schedules will stay removed.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Keep local'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Restore limit'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await run(() async {
+        restores = [];
+        await service.restore(row);
+        return sync();
+      });
+    }
   }
 
   void connect(bool login) => run(() async {
@@ -153,7 +183,21 @@ class _CloudState extends ConsumerState<CloudPage> {
             icon: const Icon(Icons.sync),
             label: const Text('Sync Now'),
           ),
-          space,
+          for (final row in restores)
+            ListTile(
+              title: Text(row['app_label'] as String),
+              subtitle: Text(
+                row['server_updated_at'] == null
+                    ? 'Revision unavailable. Sync again.'
+                    : 'Only on this device',
+              ),
+              trailing: TextButton(
+                onPressed: busy || row['server_updated_at'] == null
+                    ? null
+                    : () => confirmRestore(row),
+                child: const Text('Restore to cloud'),
+              ),
+            ),
           space,
           Sheet([
             Text('Study notes', style: Theme.of(context).textTheme.titleLarge),

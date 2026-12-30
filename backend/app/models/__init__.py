@@ -1,6 +1,7 @@
 from .base import Base
 from .limits import AppLimit, FocusSchedule, ScheduleApp
 from .questions import Question, StudyDocument
+from .study import StudySession
 from .sync import SyncIdentity
 from .usage import DailyUsageLog, UnlockAttempt
 from .user import RefreshToken, UserProfile
@@ -8,6 +9,7 @@ from .user import RefreshToken, UserProfile
 __all__ = [
     "Base",
     "SyncIdentity",
+    "StudySession",
     "AppLimit",
     "FocusSchedule",
     "ScheduleApp",

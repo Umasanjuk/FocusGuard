@@ -38,6 +38,9 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     @Volatile private var generation = 0L
     // Worker-only session state.
     @Volatile private var active = ""
+    private val studyEntry = com.focusguard.app.study.StudyEntry()
+    private var liveStart = 0L
+    private var daily = false
     private var owner = 0L
     private val invalidate: () -> Unit = {
         if (connected) reconcile(generation, true)
@@ -135,7 +138,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
                 val evidence = UsageTrackingService.recover(this, store, active, full)
                 retries.remove("recovery")
                 host.enforcement.changed(store)
-                val started = store.snapshot().start
+                val started = if (daily) store.snapshot().start else liveStart
                 // A UsageEvents snapshot may still end at the previous launcher resume.
                 // It cannot displace a newer live observation without evidence of a handoff.
                 val candidate = evidence.foreground?.takeIf {
@@ -144,7 +147,8 @@ class AppMonitorAccessibilityService : AccessibilityService() {
                 }
                 val next = when {
                     !Device.unlocked(this) -> ""
-                    candidate != null && store.tracks(candidate) && Device.safe(this,candidate) -> candidate
+                    candidate != null && (store.tracks(candidate) ||
+                        host.enforcement.studyBlock(store,candidate) != null) && Device.safe(this,candidate) -> candidate
                     (evidence.exited == active && evidence.exitAt >= started) || candidate != null -> ""
                     else -> active
                 }
@@ -245,9 +249,14 @@ class AppMonitorAccessibilityService : AccessibilityService() {
             val t = store.now().copy(wall = captured.wall, elapsed = captured.elapsed)
             val awake = !boundary && Device.unlocked(this)
             val target = pkg.takeIf {
-                connected && it.isNotBlank() && awake && store.tracks(it) && Device.safe(this, it)
+                connected && it.isNotBlank() && awake &&
+                    (store.tracks(it) || host.enforcement.studyBlock(store,it) != null) && Device.safe(this, it)
             }.orEmpty()
-            tracker.switch(store, target, t, awake, boundary, captured.uptime)
+            val measured = target.isNotEmpty() && store.tracks(target)
+            tracker.switch(store, if (measured) target else "", t, awake, boundary, captured.uptime)
+            daily = measured
+            liveStart = if (target.isEmpty()) 0L else t.wall
+            if (target.isEmpty()) studyEntry.observe(null, null) {}
             pendingSwitch = null
             shielded = false
             active = target
@@ -272,11 +281,56 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         runCatching {
             val store = host.store
             val t = store.now()
-            if (!connected || !Device.unlocked(this) || !Device.safe(this, active) || !store.tracks(active)) {
+            val study = host.enforcement.studyBlock(store,active)
+            if (token != generation) return
+            val tracked = store.tracks(active)
+            if (!connected || !Device.unlocked(this) || !Device.safe(this, active) || (!tracked && study == null)) {
                 host.ui.post { if (token == generation) switchTo("", !Device.unlocked(this)) }
                 return
             }
+            if (daily != tracked) {
+                tracker.switch(store, if (tracked) active else "",t,true,false,SystemClock.uptimeMillis())
+                daily = tracked
+                shielded = false
+            }
             tracker.flush(store, t)
+            if (study != null) {
+                val pkg = active
+                studyEntry.observe(study.id,pkg) {
+                    store.atomic { store.studyRuntime.change(study.id,store.now(),false) }
+                }
+                challenge = null
+                host.ui.post {
+                    if (token != generation || !connected || !Device.unlocked(this)) return@post
+                    val attached = Device.canShow(this) && overlay.showStudy(pkg,study.id,study.subject,{
+                        if (token == generation) runCatching {
+                            startActivity(com.focusguard.app.study.StudyEffects.studyIntent(this))
+                        }.onFailure { toast("Open FocusGuard to return to study") }
+                    }) {
+                        host.worker.post exit@{
+                            if (token != generation) return@exit
+                            runCatching {
+                                store.atomic { store.studyRuntime.change(study.id,store.now(),true) }
+                                host.study.refresh(true)
+                                evaluate(token)
+                            }.onFailure { report("study exit",it) }
+                        }
+                    }
+                    host.worker.post shield@{
+                        if (token != generation) return@shield
+                        if (attached) host.protection.pulse(true,owner)
+                        else host.protection.gap("Study overlay unavailable",overlay=true)
+                        if (attached != shielded) runCatching {
+                            if (daily) tracker.flush(store,store.now(),attached)
+                            shielded = attached
+                        }.onFailure { report("study shield",it) }
+                    }
+                }
+                retries.remove("heartbeat")
+                host.worker.postDelayed(tick,minOf(Tracking.HEARTBEAT,study.untilBoundary.coerceAtLeast(50)))
+                return
+            }
+            studyEntry.observe(null,null) {}
             val state = store.atomic { store.state(active, t) }
             retries.remove("heartbeat")
             val verdict = state.verdict
@@ -355,6 +409,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         if (token != generation || active.isEmpty() || !connected || !Device.unlocked(this)) return
         runCatching {
             val store = host.store
+            if (!daily || host.enforcement.studyBlock(store,active) != null) return
             tracker.flush(store, store.now())
             if (slot == 0) {
                 challenge = store.request(active)

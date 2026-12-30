@@ -27,7 +27,10 @@ class StudyStore {
     'revision': s.revision,
     'strikes': s.strikes,
   };
-  Future<StudySession> start(StudyPlan plan) async {
+  Future<Set<String>> unlocked() async => (await (await app.database).query(
+    'focus_mode_unlocks',
+  )).map((r) => r['mode_id'] as String).toSet();
+  Future<StudySession> start(StudyPlan plan, {bool tracking = false}) async {
     final db = await app.database;
     final session = StudySession(const Uuid().v4(), plan, await clock());
     await db.transaction((t) async {
@@ -35,7 +38,15 @@ class StudyStore {
         'user_profile',
         columns: ['id'],
       )).single['id'];
+      if ((await t.query(
+        'focus_mode_unlocks',
+        where: 'user_id=? AND mode_id=?',
+        whereArgs: [owner, plan.scene],
+      )).isEmpty) {
+        throw StateError('Scene locked');
+      }
       await t.insert('study_sessions', {
+        'strike_tracking_available': tracking ? 1 : 0,
         'id': session.id,
         'user_id': owner,
         'status': 'RUNNING',
@@ -163,7 +174,10 @@ class StudyStore {
 
   Future<int> xp([String? session]) async => Sqflite.firstIntValue(
     await (await app.database).rawQuery(
-      'SELECT coalesce(sum(points),0) FROM focus_xp_ledger${session == null ? "" : " WHERE session_id=?"}',
+      """SELECT coalesce(sum(points),0) FROM focus_xp_ledger l
+      JOIN study_sessions s ON s.id=l.session_id
+      WHERE s.status='COMPLETED' AND s.timing_integrity='MONOTONIC'
+      ${session == null ? "" : " AND session_id=?"}""",
       [?session],
     ),
   )!;
@@ -171,7 +185,7 @@ class StudyStore {
     """
    SELECT a.slot,a.source_type,a.selected_option,a.is_correct,q.question_text,q.option_a,q.option_b,q.option_c,q.option_d,q.explanation
    FROM study_recall_attempts a JOIN question_bank q ON q.id=a.question_id JOIN study_sessions s ON s.id=a.session_id
-   WHERE a.session_id=? AND (q.source_type='BUILTIN' OR q.user_id=s.user_id) ORDER BY a.slot""",
+   WHERE a.session_id=? AND (q.source_type='BUILTIN' OR q.user_id=s.user_id) AND (a.selected_option IS NOT NULL OR (s.sync_status='PENDING' AND s.recall_count>(SELECT count(selected_option) FROM study_recall_attempts WHERE session_id=s.id))) ORDER BY a.slot""",
     [id],
   );
   Future<bool> answer(String id, int slot, String option) async =>
@@ -183,6 +197,8 @@ class StudyStore {
           """UPDATE study_recall_attempts SET selected_option=?,
       is_correct=(SELECT correct_option=? FROM question_bank WHERE id=question_id)
       WHERE session_id=? AND slot=? AND selected_option IS NULL AND question_id IS NOT NULL
+      AND (SELECT count(selected_option) FROM study_recall_attempts prior WHERE prior.session_id=study_recall_attempts.session_id) <
+          (SELECT recall_count FROM study_sessions WHERE id=study_recall_attempts.session_id AND sync_status='PENDING')
       AND EXISTS(SELECT 1 FROM study_sessions s JOIN question_bank q ON q.id=study_recall_attempts.question_id
         WHERE s.id=? AND s.status='COMPLETED' AND s.timing_integrity='MONOTONIC' AND (q.source_type='BUILTIN' OR q.user_id=s.user_id))""",
           [option, option, id, slot, id],

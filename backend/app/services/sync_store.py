@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, or_, select, update
+from sqlalchemy import and_, case, func, or_, select, union_all, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,13 +13,16 @@ from app.models import (
     FocusSchedule,
     Question,
     ScheduleApp,
+    StudySession,
     SyncIdentity,
     UnlockAttempt,
     UserProfile,
 )
 from app.schemas.sync import SyncConflict, SyncForbidden, UsagePush
 
-type Table = type[AppLimit | FocusSchedule | DailyUsageLog | ScheduleApp | UnlockAttempt]
+type Table = type[
+    AppLimit | FocusSchedule | DailyUsageLog | ScheduleApp | UnlockAttempt | StudySession
+]
 
 
 class SyncStore:
@@ -123,6 +126,25 @@ class SyncStore:
         if await self.db.scalar(stmt.returning(table.id)) is None:
             raise SyncForbidden
 
+    async def restore_limit(self, key: UUID, revision: datetime, values: dict):
+        # Arm the trigger from the matching database row, only for this transaction.
+        target = (
+            AppLimit.id == key,
+            AppLimit.user_id == self.owner,
+            AppLimit.deleted_at.is_not(None),
+            AppLimit.server_updated_at == revision,
+            AppLimit.package_name == values["package_name"],
+        )
+        token = func.concat(AppLimit.id, "/", func.extract("epoch", AppLimit.server_updated_at))
+        await self.db.scalar(
+            select(func.set_config("focusguard.restore_limit", token, True)).where(*target)
+        )
+        restored = await self.db.scalar(
+            update(AppLimit).where(*target).values(**values, deleted_at=None).returning(AppLimit.id)
+        )
+        if restored is None:
+            raise SyncConflict("Deletion has changed")
+
     async def delete_rule(self, table: Table, key: UUID):
         # key was resolved against the owner's namespace. The trigger replaces
         # this marker with its own UTC timestamp.
@@ -207,6 +229,34 @@ class SyncStore:
             )
             .execution_options(synchronize_session=False)
         )
+
+    async def page_end(self, since: datetime | None, upper: datetime, size: int):
+        # The account lock and strictly increasing trigger stamps give a total
+        # order across tables. Only fetch timestamps until we know the cutoff.
+        queries = []
+        for table in (
+            AppLimit,
+            FocusSchedule,
+            ScheduleApp,
+            DailyUsageLog,
+            UnlockAttempt,
+            Question,
+            StudySession,
+        ):
+            stamp = table.server_updated_at
+            q = self.owned(table).with_only_columns(stamp).where(stamp <= upper)
+            if since is not None and since <= upper:
+                q = q.where(stamp > since)
+            queries.append(q.order_by(stamp).limit(size + 1))
+        stamps = union_all(*queries).subquery()
+        page = (
+            await self.db.scalars(
+                select(stamps.c.server_updated_at)
+                .order_by(stamps.c.server_updated_at)
+                .limit(size + 1)
+            )
+        ).all()
+        return (page[size - 1], True) if len(page) > size else (upper, None)
 
     async def changes(self, table: Table | type[Question], since: datetime | None, upper: datetime):
         stmt = self.owned(table).where(table.server_updated_at <= upper)

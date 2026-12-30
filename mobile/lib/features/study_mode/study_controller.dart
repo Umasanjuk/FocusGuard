@@ -1,19 +1,21 @@
 import 'dart:async';
 import '../../shared/widgets/ui.dart';
 import 'study_engine.dart';
+import 'focus_interruption_controller.dart';
 import 'study_store.dart' show StudyStore;
 
 final focusController = Provider.autoDispose((ref) {
   final source = ref.watch(api);
   final controller = StudyController(
     source is AppDatabase ? StudyStore(source) : null,
+    ref.watch(interruptions),
   );
   ref.onDispose(controller.dispose);
   return controller;
 });
 
 class StudyController extends ChangeNotifier {
-  StudyController(this.store) {
+  StudyController(this.store, this.platform) {
     lifecycle = AppLifecycleListener(
       onPause: () {
         timer?.cancel();
@@ -23,6 +25,30 @@ class StudyController extends ChangeNotifier {
     );
     if (store != null) run(restore);
   }
+  final FocusInterruptionController platform;
+  InterruptionStatus status = const InterruptionStatus();
+  int request = 0;
+  Future<void> effects({
+    bool invalidate = false,
+    bool? enabled,
+    bool? repeat,
+    bool clear = false,
+  }) async {
+    final current = ++request;
+    try {
+      final next = await platform.reconcile(
+        invalidate: invalidate,
+        enabled: enabled,
+        repeat: repeat,
+        clear: clear,
+      );
+      if (current == request) status = next;
+    } catch (_) {
+      if (current == request) status = const InterruptionStatus();
+    }
+    if (!closed) notifyListeners();
+  }
+
   final StudyStore? store;
   late final AppLifecycleListener lifecycle;
   Timer? timer;
@@ -31,6 +57,8 @@ class StudyController extends ChangeNotifier {
   StudySession? saved, display;
   List<Map<String, Object?>> questions = [];
   int xp = 0, earned = 0;
+  Set<String> unlocked = {};
+  Set<String> celebration = {};
   String? lastScene;
   Future<void> run(Future<void> Function() body) async {
     if (busy || closed) return;
@@ -54,12 +82,18 @@ class StudyController extends ChangeNotifier {
       saved = await store!.reconcile(saved!);
     }
     display = saved;
+    await effects();
     await summary();
     schedule();
   }
 
   Future<void> summary() async {
     xp = await store!.xp();
+    final next = await store!.unlocked();
+    if (unlocked.isNotEmpty) {
+      celebration = next.difference(unlocked);
+    }
+    unlocked = next;
     if (saved != null && !saved!.active) {
       questions = await store!.questions(saved!.id);
       earned = await store!.xp(saved!.id);
@@ -74,6 +108,8 @@ class StudyController extends ChangeNotifier {
   }
 
   void resume() {
+    if (store == null) return;
+    effects();
     if (saved?.active == true) {
       checkpoint();
       schedule();
@@ -87,40 +123,73 @@ class StudyController extends ChangeNotifier {
     final old = saved;
     if (old == null || !old.active) return;
     await run(() async {
-      final sample = await store!.clock(old);
-      final preview = old.advance(sample, abandon: exit);
-      if (persist ||
-          !preview.active ||
-          preview.elapsed - old.elapsed >= 10000 ||
-          preview.status != old.status ||
-          preview.resting != old.resting ||
-          exit) {
-        saved = await store!.reconcile(old, abandon: exit);
-        display = saved;
-        if (!saved!.active) {
+      try {
+        final sample = await store!.clock(old);
+        final preview = old.advance(sample, abandon: exit);
+        if (persist ||
+            !preview.active ||
+            preview.elapsed - old.elapsed >= 10000 ||
+            preview.status != old.status ||
+            preview.resting != old.resting ||
+            exit) {
+          saved = await store!.reconcile(old, abandon: exit);
+          display = saved;
+          await effects(
+            invalidate: !saved!.active || saved!.resting != old.resting,
+          );
+          if (!saved!.active) {
+            timer?.cancel();
+            await summary();
+          }
+        } else {
+          display = preview;
+        }
+      } on StateError {
+        // Android may have committed a strike or a hold-to-exit in the meantime.
+        await restore();
+        if (exit && saved?.active == true && saved?.id == old.id) {
+          saved = await store!.reconcile(saved!, abandon: true);
+          display = saved;
           timer?.cancel();
+          await effects(invalidate: true);
           await summary();
         }
-      } else {
-        display = preview;
       }
     });
   }
 
   Future<void> begin(StudyPlan plan) => run(() async {
-    saved = await store!.start(plan);
+    celebration = {};
+    saved = await store!.start(plan, tracking: status.blocking == 'Ready');
     display = saved;
     lastScene = plan.scene;
     questions = [];
     earned = 0;
     schedule();
+    await effects(invalidate: true);
   });
   Future<void> answer(int slot, String option) => run(() async {
     await store!.answer(saved!.id, slot, option);
     await summary();
   });
-  void reset() {
+  Future<void> reset() async {
+    if (!busy && saved != null && !saved!.active && store != null) {
+      await run(() async {
+        await (await store!.app.database).update(
+          'study_sessions',
+          {
+            'recall_count': questions
+                .where((q) => q['selected_option'] != null)
+                .length,
+          },
+          where: "id=? AND sync_status='PENDING'",
+          whereArgs: [saved!.id],
+        );
+      });
+      if (error != null || closed) return;
+    }
     if (!busy && saved?.active != true) {
+      celebration = {};
       saved = null;
       display = null;
       questions = [];
