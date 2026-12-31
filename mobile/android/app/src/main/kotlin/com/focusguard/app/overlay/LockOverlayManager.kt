@@ -5,9 +5,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.*
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -15,14 +13,27 @@ import android.widget.*
 import com.focusguard.app.data.Challenge
 import com.focusguard.app.data.State
 import com.focusguard.app.domain.Policy.Gate
+import com.focusguard.app.R
+import java.lang.ref.WeakReference
 import java.time.LocalTime
+
+/** A detached view may remain strongly reachable while Android drains callbacks. */
+internal class OverlayVisibility<T : Any>(private val isAttached: (T) -> Boolean) {
+    private var current = WeakReference<T>(null)
+    fun track(view: WeakReference<T>) { current = view }
+    fun visible() = current.get()?.let(isAttached) == true
+}
+
+// The first three fields identify the shielded session in attach().
+internal fun studyRenderKey(session: String, pkg: String, dark: Boolean, fontScale: Float) =
+    listOf("study", session, pkg, dark, fontScale)
 
 /** Owns only the app overlay window. Android system controls remain available. */
 class LockOverlayManager(private val ctx: Context) {
     companion object {
         // Main-thread only. Do not retain the service or its window.
-        private var attached = java.lang.ref.WeakReference<ScrollView>(null)
-        fun hasOverlay() = attached.get()?.isAttachedToWindow == true
+        private val attached = OverlayVisibility<ScrollView> { it.isAttachedToWindow }
+        fun hasOverlay() = attached.visible()
     }
     private var iconPath: String? = null
     private val manager = requireNotNull(ctx.getSystemService(WindowManager::class.java))
@@ -53,18 +64,23 @@ class LockOverlayManager(private val ctx: Context) {
         pulse = null
     }
 
-    private fun halo(panel: LinearLayout, accent: Int) {
+    private fun halo(panel: LinearLayout, colors: OverlayPalette) {
         val halo = FrameLayout(ctx)
         for ((size, opacity) in listOf(104 to 24, 80 to 48, 54 to 85, 24 to 255)) {
             val disk = View(ctx).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(accent)
+                    setColor(colors.primary)
                     alpha = opacity
                 }
             }
             halo.addView(disk, FrameLayout.LayoutParams(dp(size), dp(size), Gravity.CENTER))
         }
+        halo.addView(ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_overlay_lock)
+            setColorFilter(colors.onPrimary)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
         panel.addView(halo, LinearLayout.LayoutParams(dp(108), dp(108)).apply {
             topMargin = dp(20)
             bottomMargin = dp(20)
@@ -105,45 +121,17 @@ class LockOverlayManager(private val ctx: Context) {
         countdown = null
         pulse?.cancel()
         pulse = null
-        val bg = Color.parseColor(if (dark) "#152222" else "#FAF8F0")
-        val ink = Color.parseColor(if (dark) "#F7F3E9" else "#162E2C")
-        val accent = Color.parseColor(if (dark) "#C1DEC9" else "#245D4D")
-        val muted = Color.parseColor(if (dark) "#B6C8C0" else "#455E57")
-        val panel = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(28), dp(48), dp(28), dp(40))
-        }
-        fun text(copy: String, size: Int, shade: Int = ink, title: Boolean = false) =
-            TextView(ctx).apply {
-                text = copy
-                gravity = Gravity.CENTER
-                textSize = size.toFloat()
-                setTextColor(shade)
-                setPadding(0, dp(8), 0, dp(8))
-                if (title) typeface = Typeface.SERIF
-            }.also { panel.addView(it) }
-
-        fun button(copy: String, filled: Boolean = false, press: () -> Unit) {
-            val control = Button(ctx).apply {
-                text = copy
-                isAllCaps = false
-                textSize = 18f
-                minHeight = dp(56)
-                setTextColor(if (filled) bg else ink)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(22).toFloat()
-                    setColor(if (filled) accent else bg)
-                    setStroke(dp(1), accent)
-                }
-                setPadding(dp(16), dp(12), dp(16), dp(12))
+        val style = OverlayStyle(ctx, dark)
+        val colors = style.colors
+        val panel = style.panel()
+        fun button(copy: String, role: OverlayAction = OverlayAction.SECONDARY, press: () -> Unit) {
+            style.button(panel, copy, role).apply {
                 setOnClickListener {
                     isEnabled = false
                     press()
                     postDelayed({ isEnabled = true }, 500)
                 }
             }
-            panel.addView(control, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
 
         val image = ImageView(ctx).apply {
@@ -153,8 +141,8 @@ class LockOverlayManager(private val ctx: Context) {
             contentDescription = "Locked · ${snapshot.label}"
         }
         panel.addView(image, LinearLayout.LayoutParams(dp(56),dp(56)))
-        text("🔒  Locked", 15, muted)
-        text("FOCUSGUARD     /     ${snapshot.label}", 15, accent).letterSpacing = 0.08f
+        style.lockedBadge(panel)
+        style.label(panel, "FOCUSGUARD     /     ${snapshot.label}", 13, colors.primary).letterSpacing = 0.08f
         if (quiz != null) {
             val category = when (quiz.category) {
                 "STUDY_NOTES" -> "Study notes"
@@ -162,13 +150,13 @@ class LockOverlayManager(private val ctx: Context) {
                 "APTITUDE" -> "Quantitative aptitude"
                 else -> "Logical reasoning"
             }
-            text("$category   ·   ${state.lives} of 3 lives", 16, muted)
-            text(quiz.prompt, 27, ink, true)
+            style.label(panel, "$category   ·   ${state.lives} of 3 lives", 16, colors.textSecondary)
+            style.label(panel, quiz.prompt, 26, title = true)
             quiz.options.forEachIndexed { i, option ->
                 button("${"ABCD"[i]}    $option") { action(quiz.id, i+1) }
             }
         } else {
-            halo(panel, accent)
+            halo(panel, colors)
             val (title, copy) = when (state.gate) {
                 Gate.STUDY -> "Time to focus" to "Your study window is active. Return when it ends."
                 Gate.CALM -> if (night)
@@ -180,17 +168,18 @@ class LockOverlayManager(private val ctx: Context) {
                 else -> "A moment to pause" to
                     "Your daily limit is complete. You have ${state.lives} of 3 lives left."
             }
-            text(title, 35, ink, true)
-            text(copy, if (state.gate == Gate.CALM) 22 else 19, muted)
+            style.label(panel, title, 32, title = true)
+            style.label(panel, copy, if (state.gate == Gate.CALM) 21 else 17,
+                if (state.gate == Gate.EXHAUSTED) colors.errorStrong else colors.textSecondary)
             when (state.gate) {
-                Gate.WAIT -> countdown = text(wait, 20, accent)
-                Gate.CALM -> text("Every 20 minutes, look 20 feet away for 20 seconds.", 21, accent)
-                Gate.CHALLENGE -> text("A correct answer adds ${snapshot.extension} minutes.", 17, accent)
+                Gate.WAIT -> countdown = style.notice(panel, wait, 20, colors.warning)
+                Gate.CALM -> style.notice(panel, "Every 20 minutes, look 20 feet away for 20 seconds.", 20, colors.accentStrong)
+                Gate.CHALLENGE -> style.notice(panel, "A correct answer adds ${snapshot.extension} minutes.", 16, colors.accentStrong)
                 else -> Unit
             }
-            explanation?.let { text(it, 16, accent) }
+            explanation?.let { style.label(panel, it, 16, colors.errorStrong) }
         }
-        button("Return home", true) {
+        button("Return home", OverlayAction.PRIMARY) {
             runCatching {
                 ctx.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -199,47 +188,28 @@ class LockOverlayManager(private val ctx: Context) {
         if (quiz == null && state.gate == Gate.CHALLENGE)
             button("Request Extension") { action("", 0) }
 
-        button("Open App Info", press = appInfo)
+        button("Open App Info", OverlayAction.OUTLINED, press = appInfo)
 
-        return attach(panel, bg, key)
+        return attach(panel, colors.background, key)
     }
 
     fun showStudy(pkg: String, session: String, subject: String, back: () -> Unit, exit: () -> Unit): Boolean {
-        val key = listOf("study",session,pkg)
+        val config = ctx.resources.configuration
+        val dark = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val key = studyRenderKey(session, pkg, dark, config.fontScale)
         if (visible && rendered == key) return true
         hide()
         failure = null
-        val panel = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(28), dp(36), dp(28), dp(36))
-        }
-        val ivory = Color.parseColor("#FAF8F0")
-        val sage = Color.parseColor("#C1DEC9")
-        halo(panel, sage)
-        fun label(copy: String, size: Int) {
-            panel.addView(TextView(ctx).apply {
-                text = copy
-                textSize = size.toFloat()
-                gravity = Gravity.CENTER
-                setTextColor(ivory)
-                setPadding(0, dp(10), 0, dp(10))
-            })
-        }
-        label("FOCUSGUARD    /    STUDY",14)
-        label(subject,32)
-        label("This app is outside your Study Apps. Take a breath and return to your session.",18)
-        fun control(copy: String) = Button(ctx).apply {
-            isAllCaps = false
-            text = copy
-            textSize = 18f
-            minHeight = dp(56)
-            setTextColor(Color.parseColor("#162E2C"))
-            background = GradientDrawable().apply { setColor(sage); cornerRadius = dp(20).toFloat() }
-            panel.addView(this, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(14) })
-        }
-        control("Return to Study").setOnClickListener { back() }
-        val hold = control("Hold 3 seconds to exit")
+        val style = OverlayStyle(ctx, dark)
+        val colors = style.colors
+        val panel = style.panel()
+        halo(panel, colors)
+        style.label(panel, "FOCUSGUARD    /    STUDY", 14, colors.primary).letterSpacing = 0.08f
+        style.label(panel, subject, 32, title = true)
+        style.label(panel, "This app is outside your Study Apps. Take a breath and return to your session.",
+            18, colors.textSecondary)
+        style.button(panel, "Return to Study", OverlayAction.PRIMARY).setOnClickListener { back() }
+        val hold = style.button(panel, "Hold 3 seconds to exit", OverlayAction.DESTRUCTIVE)
         val confirm = Runnable {
             if (hold.isAttachedToWindow && hold.isPressed && rendered == key) exit()
         }
@@ -262,7 +232,7 @@ class LockOverlayManager(private val ctx: Context) {
             true
         }
         hold.setOnClickListener { back() } // Accessible tap opens Flutter's exit confirmation path.
-        return attach(panel,Color.parseColor("#152222"),key)
+        return attach(panel, colors.background, key)
     }
 
     private fun attach(panel: LinearLayout, bg: Int, key: List<Any?>): Boolean {
@@ -281,13 +251,17 @@ class LockOverlayManager(private val ctx: Context) {
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.OPAQUE)
                 manager.addView(view, params)
                 root = view
-                attached = java.lang.ref.WeakReference(view)
+                attached.track(WeakReference(view))
                 shield(key[if(key.first()=="study") 2 else 0] as String,true)
             }
             rendered = key
             pulse?.start()
-            panel.alpha = 0.7f
-            panel.animate().alpha(1f).setDuration(220).start()
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                panel.alpha = 0.7f
+                panel.animate().alpha(1f).setDuration(220).start()
+            } else {
+                panel.alpha = 1f
+            }
             true
         }.getOrElse { failure = "WindowManager " + it.javaClass.simpleName; hide(); false }
     }
