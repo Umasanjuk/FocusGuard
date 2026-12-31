@@ -68,9 +68,9 @@ class TodayOverview extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final local=ref.watch(personal).valueOrNull;
- final name=local?.name(state.profile!)??state.profile?.fullName;
- final data = ref.watch(reports(Period.today));
+    final local = ref.watch(personal).valueOrNull;
+    final name = local?.name(state.profile!) ?? state.profile?.fullName;
+    final data = ref.watch(reports(Period.today));
     final r = data.valueOrNull;
     if (r == null) {
       return Text(
@@ -94,10 +94,12 @@ class TodayOverview extends ConsumerWidget {
           ),
           space,
           CheckIn(r.progress, () => ref.invalidate(reports)),
-          CelebrationQueue(r.progress,name:name),
+          CelebrationQueue(r.progress, name: name),
           space,
           Text(
-            name==null?motivation(r):'$name · ${motivation(r)}',
+            name == null || r.partial
+                ? motivation(r)
+                : '$name · ${motivation(r)}',
             style: Theme.of(context).textTheme.bodyMedium!.copyWith(
               color: r.partial
                   ? AppColors.of(context).warning
@@ -178,7 +180,7 @@ class TodayOverview extends ConsumerWidget {
             'Most used · ${r.apps.isEmpty ? 'No use recorded' : '${r.apps.first.label} · ${reading(r.apps.first.ms)}'}',
           ),
           const Text('Excludes FocusGuard and the Home screen.'),
- Text('Blocked now · $blocked selected apps'),
+          Text('Blocked now · $blocked selected apps'),
           smallSpace,
           Text(
             delta == null

@@ -5,8 +5,15 @@ import '../../core/utils/date_time_utils.dart';
 enum Period { today, yesterday, week, month }
 
 class AppUse {
-  const AppUse(this.label, this.ms, this.opens, this.sessions, this.longest,[this.package]);
- final String? package;
+  const AppUse(
+    this.label,
+    this.ms,
+    this.opens,
+    this.sessions,
+    this.longest, [
+    this.package,
+  ]);
+  final String? package;
   final String label;
   final int ms, opens, sessions, longest;
 }
@@ -247,7 +254,8 @@ class WellbeingRepository {
             r['ms'] as int,
             r['opens'] as int,
             r['sessions'] as int,
-            r['longest'] as int,r['package_name'] as String,
+            r['longest'] as int,
+            r['package_name'] as String,
           ),
       ],
       hours: [

@@ -123,8 +123,10 @@ class Dashboard extends ConsumerWidget {
   final VoidCallback openLimits;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
- final local=ref.watch(personal).valueOrNull;
- final first=local?.name(s.profile!)??s.profile!.fullName.trim().split(RegExp(r'\s+')).first;
+    final local = ref.watch(personal).valueOrNull;
+    final first =
+        local?.name(s.profile!) ??
+        s.profile!.fullName.trim().split(RegExp(r'\s+')).first;
     return Body([
       Heading(
         'FocusGuard    /    ${MaterialLocalizations.of(context).formatShortDate(DateTime.parse(s.day))}',
@@ -198,15 +200,20 @@ class ProfilePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = s.profile!;
- final info=ref.watch(personal);
- final local=info.valueOrNull;
+    final info = ref.watch(personal);
+    final local = info.valueOrNull;
     final w = s.wellness;
     Future<void> wellness(Wellness update) =>
         commit(context, ref, (a) => a.setWellness(update));
     return Body([
-      Heading('Private profile', local?.name(p)??p.fullName),
- if(local!=null) ProfileDetails(p,local),
- if(info.hasError)AppButton(variant:AppButtonVariant.outlined,onPressed:()=>ref.invalidate(personal),child:const Text('Retry loading personal information')),
+      Heading('Private profile', local?.name(p) ?? p.fullName),
+      if (local != null) ProfileDetails(p, local),
+      if (info.hasError)
+        AppButton(
+          variant: AppButtonVariant.outlined,
+          onPressed: () => ref.invalidate(personal),
+          child: const Text('Retry loading personal information'),
+        ),
       const GalleryLink(),
       ListTile(
         leading: const Icon(Icons.shield_outlined),
@@ -219,9 +226,12 @@ class ProfilePage extends ConsumerWidget {
         title: const Text('Account & cloud sync'),
         trailing: const Icon(Icons.chevron_right),
         onTap: () async {
- await Navigator.push(context,MaterialPageRoute<void>(builder: (_) => const CloudPage()));
- if(context.mounted)ref.invalidate(personal);
- },
+          await Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => const CloudPage()),
+          );
+          if (context.mounted) ref.invalidate(personal);
+        },
       ),
       Sheet([
         Text('Signup email · ${p.email}'),

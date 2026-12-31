@@ -188,8 +188,8 @@ class Gallery extends StatelessWidget {
 }
 
 class Celebration extends StatelessWidget {
-  const Celebration(this.award, {super.key,this.name});
- final String? name;
+  const Celebration(this.award, {super.key, this.name});
+  final String? name;
   final Award award;
   @override
   Widget build(BuildContext context) {
@@ -200,8 +200,9 @@ class Celebration extends StatelessWidget {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-if(name!=null)Text('Well done, $name!',textAlign:TextAlign.center),
- if (MediaQuery.disableAnimationsOf(context))
+          if (name != null)
+            Text('Well done, $name!', textAlign: TextAlign.center),
+          if (MediaQuery.disableAnimationsOf(context))
             badge
           else
             TweenAnimationBuilder<double>(
@@ -247,8 +248,8 @@ if(name!=null)Text('Well done, $name!',textAlign:TextAlign.center),
 // Only mounted on Today. SQLite remains the queue if the tab disappears,
 // the device locks, or the process exits before Continue.
 class CelebrationQueue extends ConsumerStatefulWidget {
-  const CelebrationQueue(this.progress, {super.key,this.name});
- final String? name;
+  const CelebrationQueue(this.progress, {super.key, this.name});
+  final String? name;
   final Progress progress;
   @override
   ConsumerState<CelebrationQueue> createState() => _CelebrationQueueState();
@@ -313,7 +314,7 @@ class _CelebrationQueueState extends ConsumerState<CelebrationQueue>
         final accepted = await showDialog<bool>(
           context: context,
           barrierDismissible: false,
-          builder: (_) => Celebration(a,name:widget.name),
+          builder: (_) => Celebration(a, name: widget.name),
         );
         if (accepted != true) break;
         await acknowledge(db, a, DateTime.now().millisecondsSinceEpoch);
