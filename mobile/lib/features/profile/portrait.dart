@@ -13,6 +13,7 @@ class Portrait extends StatelessWidget {
   Widget build(BuildContext context) => Center(
     child: CircleAvatar(
       radius: 42,
+      onForegroundImageError: image == null ? null : (_, _) {},
       foregroundImage: image == null ? null : MemoryImage(image!),
       child: Text(
         initials(name),
@@ -103,6 +104,11 @@ class _CropPortraitState extends State<CropPortrait> {
                         width: w,
                         height: h,
                         fit: BoxFit.fill,
+                        errorBuilder: (_, _, _) => const Center(
+                          child: Text(
+                            'Cannot decode photo. Go back and retake it.',
+                          ),
+                        ),
                         frameBuilder: (context, child, frame, sync) {
                           if (!ready && frame != null) {
                             WidgetsBinding.instance.addPostFrameCallback((_) {

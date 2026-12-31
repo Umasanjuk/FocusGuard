@@ -311,11 +311,13 @@ class AppMonitorAccessibilityService : AccessibilityService() {
                 challenge = null
                 host.ui.post {
                     if (token != generation || !connected || !Device.unlocked(this)) return@post
-                    val attached = Device.canShow(this) && overlay.showStudy(pkg,study.id,study.subject,{
+                    fun openStudy(confirm:Boolean) {
                         if (token == generation) runCatching {
-                            startActivity(com.focusguard.app.study.StudyEffects.studyIntent(this))
+                            startActivity(com.focusguard.app.study.StudyEffects.studyIntent(this,confirm))
                         }.onFailure { toast("Open FocusGuard to return to study") }
-                    }) {
+                    }
+                    val attached = Device.canShow(this) && overlay.showStudy(pkg,study.id,study.subject,
+                        { openStudy(false) }, { openStudy(true) }) {
                         host.worker.post exit@{
                             if (token != generation) return@exit
                             runCatching {
@@ -360,7 +362,8 @@ class AppMonitorAccessibilityService : AccessibilityService() {
                     overlay.show(pkg, icon, state, quiz, message, {
                         if (token == generation) {
                             overlay.hide()
-                            if (Device.openAppInfo(this, pkg)) switchTo("")
+                            if (overlay.visible) toast("Could not close the overlay. Try again.")
+                            else if (Device.openAppInfo(this, pkg)) switchTo("")
                             else {
                                 toast("App info is unavailable")
                                 host.worker.post { evaluate(token) }
@@ -371,7 +374,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
                     }
                 } else {
                     overlay.hide()
-                    false
+                    overlay.visible
                 }
                 if (lock && overlay.failure != null) record("Overlay",requireNotNull(overlay.failure),pkg)
                 val expected = verdict.gate != Gate.OPEN

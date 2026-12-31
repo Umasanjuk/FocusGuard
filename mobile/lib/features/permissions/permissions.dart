@@ -46,8 +46,7 @@ class Permissions extends ConsumerWidget {
           child: AppButton(
             variant: AppButtonVariant.text,
             onPressed: () async {
-              if (!ready &&
-                  (key == 'usage' || key == 'access' || key == 'battery')) {
+              if (key == 'usage' || key == 'access') {
                 final ok = await confirm(
                   context,
                   title,
@@ -89,13 +88,13 @@ class Permissions extends ConsumerWidget {
         step(
           'usage',
           'Usage access',
-          'Choose FocusGuard in Usage access. It reads app activity times to recover missing sessions and saves only selected app usage locally.',
+          'FocusGuard reads activity times across apps for all-app screen time, opens and session recovery. Wellbeing history and diagnostics stay on this device. Linked builds can optionally sync selected app usage. Declining leaves reports incomplete and disables usage recovery.',
           data?.usage == true,
         ),
         step(
           'access',
           'Accessibility service',
-          'Enable FocusGuard app limits under installed services. It uses app identifiers and window changes to time selected apps and display your rules. No screen text is read. Window diagnostics stay on this device. Linked accounts can sync selected app usage. If you decline, live blocking stays off.',
+          'FocusGuard uses app identifiers and window changes across apps for local screen-time history, diagnostics, app limits and Study Mode blocking. It never reads screen text or passwords or performs gestures. Optional cloud sync in linked builds shares selected usage and rules, not detailed wellbeing history or diagnostics. Decline to leave live blocking off.',
           data?.access == true,
         ),
         step(
@@ -109,7 +108,7 @@ class Permissions extends ConsumerWidget {
           'Protection alerts',
           data?.notifications == true
               ? 'Receive monitoring interruption alerts and optional wellness reminders.'
-              : 'Notifications are off. FocusGuard cannot warn you if protection pauses.',
+              : 'Alerts are off. Check Protection Health manually. To restore alerts, open App info → Notifications and allow protection alerts.',
           data?.notifications == true,
           optional: true,
         ),
@@ -134,7 +133,7 @@ class Permissions extends ConsumerWidget {
         step(
           'battery',
           'Battery settings',
-          'If Android interrupts monitoring, you can allow FocusGuard to run without battery optimization. This may increase power use.',
+          'If monitoring stops, open App info → Battery → App battery usage and review Unrestricted where available. This may increase power use.',
           data?.battery == true,
           optional: true,
         ),

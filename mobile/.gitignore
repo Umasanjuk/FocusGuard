@@ -15,3 +15,17 @@ android/key.properties
 .idea/
 __pycache__/
 .env*
+*.p12
+*.pfx
+*.symbols
+*.symbols.zip
+*.symbols.json
+mapping.txt
+mapping/
+symbols/
+release-archive/
+*.aab
+*.apk
+*-mapping.txt
+*.mapping
+*.pem

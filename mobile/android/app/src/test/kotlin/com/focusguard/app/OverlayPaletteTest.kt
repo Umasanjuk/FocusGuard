@@ -9,7 +9,7 @@ import org.junit.Test
 
 class OverlayPaletteTest {
     @Test fun nativeColorsMatchFlutterInBothThemes() {
-        val source = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+        val source = generateSequence(File(requireNotNull(System.getProperty("user.dir")))) { it.parentFile }
             .map { File(it, "lib/core/theme/app_colors.dart") }.first { it.isFile }.readText()
         val tones = Regex("""Color get (\w+) => _tone\(0xff(\w{6}), 0xff(\w{6})\)""")
             .findAll(source).associate { it.groupValues[1] to it.groupValues.drop(2) }

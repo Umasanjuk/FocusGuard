@@ -11,6 +11,21 @@ import com.focusguard.app.MainActivity
 import com.focusguard.app.services.Device
 import java.util.Date
 
+/** A successful null means finished. An exception cannot authorize teardown. */
+internal class StudyReadGate {
+    private val budget=com.focusguard.app.domain.RetryBudget()
+    fun reset()=budget.success()
+    fun <T> resolve(sample:Result<StudyPhase?>, retry:(Long)->Unit, unavailable:()->T,
+                    confirmed:(StudyPhase?)->T):T {
+        if(sample.isFailure) {
+            budget.next()?.let(retry)
+            return unavailable()
+        }
+        reset()
+        return confirmed(sample.getOrThrow())
+    }
+}
+
 class StudyBoundaryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as FocusApplication
@@ -29,6 +44,7 @@ class StudyEffects(private val app: FocusApplication) {
     private val alarms = requireNotNull(app.getSystemService(AlarmManager::class.java))
     private val alarm = PendingIntent.getBroadcast(app, 93, Intent(app, StudyBoundaryReceiver::class.java),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private val recovery = StudyReadGate()
     private val tick = Runnable { refresh(false) }
     private var lastPhase: Pair<String, Boolean>? = null
     private var deadline = -1L
@@ -80,7 +96,12 @@ class StudyEffects(private val app: FocusApplication) {
     fun refresh(invalidate: Boolean): Map<String,Any> {
         app.worker.removeCallbacks(tick)
         val sample = runCatching { app.store.let { it.studyRuntime.phase(it.now()) } }
-        val p = sample.getOrNull()
+        return recovery.resolve(sample, { app.worker.postDelayed(tick,it) }, {
+            status("Unavailable · study state unknown","Unknown · check Android","Unknown · check Android")
+        }) { applyPhase(it,invalidate) }
+    }
+
+    private fun applyPhase(p:StudyPhase?,invalidate:Boolean):Map<String,Any> {
         val pair = p?.let { it.id to it.focus }
         val changed = pair != lastPhase
         lastPhase = pair
@@ -93,31 +114,33 @@ class StudyEffects(private val app: FocusApplication) {
             }.onFailure { Log.w("Study","Boundary alarm unavailable") }
         }
         if (p != null) app.worker.postDelayed(tick,minOf(30000L,p.untilBoundary.coerceAtLeast(20)))
-        else if (sample.isFailure && app.getDatabasePath("focusguard.db").exists() && invalidate)
-            app.worker.postDelayed(tick,3000)
         rule = runCatching { zen.reconcile(p?.focus == true) }.getOrDefault("Unavailable")
         runCatching { publish(p) }.onFailure { posted = false }
         if (invalidate || changed) app.invalidation.changed()
-        val ready = app.protection.healthy && Device.canShow(app) && sample.isSuccess
-        return mapOf("blocking" to when {
+        val ready = app.protection.healthy && Device.canShow(app)
+        return status(when {
             !ready -> "Unavailable · check permissions"
             !Device.usage(app) -> "Limited · usage access off"
             p == null -> "Ready"
             !p.focus -> "On break"
             else -> "Active"
-        }, "dnd" to rule, "enabled" to zen.enabled, "repeat" to zen.repeat,
-            "policyAccess" to zen.access, "api" to Build.VERSION.SDK_INT,
-            "contact" to contacts.available, "notifications" to when {
+        },rule,when {
                 !allowed() -> "Permission or channel off"
                 p == null -> "Ready"
                 posted && runCatching { manager.activeNotifications.any { it.id == id } }
                     .getOrDefault(false) -> "Ongoing"
                 posted -> "Requested · check Android"
                 else -> "Unavailable"
-            }, "promotion" to promoted())
+            })
     }
 
+    private fun status(blocking:String,dnd:String,notifications:String)=mapOf(
+        "blocking" to blocking, "dnd" to dnd, "enabled" to zen.enabled, "repeat" to zen.repeat,
+        "policyAccess" to zen.access, "api" to Build.VERSION.SDK_INT,
+        "contact" to contacts.available, "notifications" to notifications,"promotion" to promoted())
+
     fun erase() {
+        recovery.reset()
         app.worker.removeCallbacks(tick)
         alarms.cancel(alarm)
         manager.cancel(id)

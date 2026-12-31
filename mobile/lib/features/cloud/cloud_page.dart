@@ -3,6 +3,24 @@ import '../../core/cloud/auth_client.dart';
 import '../../core/cloud/sync_service.dart';
 import '../../shared/widgets/ui.dart';
 
+String cloudMessage(CloudError e) => switch (e.status) {
+  0 => 'Configure a secure cloud endpoint for this build.',
+  401 => 'Please sign in again.',
+  403 => switch (e.denial) {
+    Denial.eligibility =>
+      'This profile is not eligible for live uploads. Age restrictions may apply.',
+    Denial.identity => 'This cloud account does not match your local profile.',
+    Denial.ownership => 'Sync refused. Check record ownership and permissions.',
+    null => 'This account cannot perform that action.',
+  },
+  429 => 'Request or daily upload limit reached. Try again later.',
+  409 => 'Conflict. Tap Sync Now to review the latest cloud changes.',
+  413 => 'Choose a file under 10 MiB.',
+  422 =>
+    'Check your details or file format. Use at least 12 characters for a new password.',
+  _ => 'Cloud request failed. Your local focus rules are still available.',
+};
+
 class CloudPage extends ConsumerStatefulWidget {
   const CloudPage({super.key, this.restore = false});
   final bool restore;
@@ -27,6 +45,7 @@ class _CloudState extends ConsumerState<CloudPage> {
   @override
   void initState() {
     super.initState();
+    if (!cloudEnabled) return;
     run(() async {
       linked = await auth.session() != null;
       final cursor = (await (await auth.store.database).query(
@@ -57,17 +76,7 @@ class _CloudState extends ConsumerState<CloudPage> {
     try {
       message = await task();
     } on CloudError catch (e) {
-      message = switch (e.status) {
-        0 => 'Configure a secure cloud endpoint for this build.',
-        401 => 'Please sign in again.',
-        403 => 'This cloud account does not match your local profile.',
-        409 => 'Conflict. Tap Sync Now to review the latest cloud changes.',
-        413 => 'Choose a file under 10 MiB.',
-        422 =>
-          'Check your details or file format. Use at least 12 characters for a new password.',
-        _ =>
-          'Cloud request failed. Your local focus rules are still available.',
-      };
+      message = cloudMessage(e);
       if (e.status == 401) linked = false;
     } catch (_) {
       message =
@@ -142,135 +151,145 @@ class _CloudState extends ConsumerState<CloudPage> {
     return result;
   }, action: login ? "login" : "link");
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Account & sync')),
-    body: ListView(
-      padding: const EdgeInsets.all(24),
-      children: [
-        Heading(
-          linked ? 'Cloud connected' : 'Private by default',
-          linked ? 'Cloud sync' : 'Connect your account',
-        ),
-        if (busy) const LinearProgressIndicator(),
-        space,
-        Text(message),
-        space,
-        if (!linked) ...[
-          Text(
-            widget.restore
-                ? 'Restore your existing profile and rules on this device.'
-                : 'Linking sends your profile, usage and quiz history over HTTPS. Your age and protection mode stay locked.',
-          ),
-          space,
-          if (widget.restore)
-            TextField(
-              controller: email,
-              keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(labelText: 'Email'),
-            ),
-          TextField(
-            controller: password,
-            obscureText: true,
-            enableSuggestions: false,
-            autocorrect: false,
-            decoration: const InputDecoration(labelText: 'Password'),
-          ),
-          space,
-          if (!widget.restore)
-            AppButton(
-              variant: AppButtonVariant.primary,
-              onPressed: busy ? null : () => connect(false),
-              status: status('link'),
-              child: const Text('Link this profile'),
-            ),
-          smallSpace,
-          AppButton(
-            variant: widget.restore
-                ? AppButtonVariant.primary
-                : AppButtonVariant.secondary,
-            onPressed: busy ? null : () => connect(true),
-            status: status('login'),
-            child: const Text('Sign in'),
-          ),
-        ] else ...[
-          AppButton(
-            variant: AppButtonVariant.primary,
-            onPressed: busy ? null : () => run(sync, action: "sync"),
-            icon: const Icon(Icons.sync),
-            status: status('sync'),
-            child: const Text('Sync Now'),
-          ),
-          for (final row in restores)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+  Widget build(BuildContext context) => !cloudEnabled
+      ? Scaffold(
+          appBar: AppBar(),
+          body: const Center(child: Text('Offline edition')),
+        )
+      : Scaffold(
+          appBar: AppBar(title: const Text('Account & sync')),
+          body: ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              Heading(
+                linked ? 'Cloud connected' : 'Private by default',
+                linked ? 'Cloud sync' : 'Connect your account',
+              ),
+              if (busy) const LinearProgressIndicator(),
+              space,
+              Text(message),
+              space,
+              if (!linked) ...[
                 Text(
-                  row['app_label'] as String,
-                  style: Theme.of(context).textTheme.titleMedium,
+                  widget.restore
+                      ? 'Restore your existing profile and rules on this device.'
+                      : 'Linking sends your profile, usage and quiz history over HTTPS. Your age and protection mode stay locked.',
                 ),
-                Text(
-                  row['server_updated_at'] == null
-                      ? 'Revision unavailable. Sync again.'
-                      : 'Only on this device',
+                space,
+                if (widget.restore)
+                  TextField(
+                    controller: email,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Email'),
+                  ),
+                TextField(
+                  controller: password,
+                  obscureText: true,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  decoration: const InputDecoration(labelText: 'Password'),
                 ),
+                space,
+                if (!widget.restore)
+                  AppButton(
+                    variant: AppButtonVariant.primary,
+                    onPressed: busy ? null : () => connect(false),
+                    status: status('link'),
+                    child: const Text('Link this profile'),
+                  ),
+                smallSpace,
+                AppButton(
+                  variant: widget.restore
+                      ? AppButtonVariant.primary
+                      : AppButtonVariant.secondary,
+                  onPressed: busy ? null : () => connect(true),
+                  status: status('login'),
+                  child: const Text('Sign in'),
+                ),
+              ] else ...[
+                AppButton(
+                  variant: AppButtonVariant.primary,
+                  onPressed: busy ? null : () => run(sync, action: "sync"),
+                  icon: const Icon(Icons.sync),
+                  status: status('sync'),
+                  child: const Text('Sync Now'),
+                ),
+                for (final row in restores)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        row['app_label'] as String,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text(
+                        row['server_updated_at'] == null
+                            ? 'Revision unavailable. Sync again.'
+                            : 'Only on this device',
+                      ),
+                      AppButton(
+                        variant: AppButtonVariant.text,
+                        onPressed: busy || row['server_updated_at'] == null
+                            ? null
+                            : () => confirmRestore(row),
+                        child: const Text('Restore to cloud'),
+                      ),
+                    ],
+                  ),
+                space,
+                Sheet([
+                  Text(
+                    'Study notes',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  space,
+                  const Text(
+                    'Upload a PDF, PNG, JPEG or WebP up to 10 MiB. Notes may be sent to the configured AI provider. Sync again to collect your questions.',
+                  ),
+                  space,
+                  AppButton(
+                    variant: AppButtonVariant.secondary,
+                    onPressed: busy
+                        ? null
+                        : () => run(() async {
+                            final file = await auth.store.bridge.pickNote();
+                            if (file == null) return 'No file selected';
+                            await auth.call('study-notes/upload', file: file);
+                            notes =
+                                (await auth.call('study-notes')
+                                        as List<dynamic>)
+                                    .cast<Json>();
+                            return 'Upload accepted';
+                          }, action: 'upload'),
+                    icon: const Icon(Icons.upload_file),
+                    status: status('upload'),
+                    child: const Text('Upload study notes'),
+                  ),
+                  for (final doc in notes)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(doc['original_filename'] as String),
+                      subtitle: Text(
+                        doc['failure_reason'] as String? ??
+                            '${doc['status']} · ${doc['generated_question_count']} questions',
+                      ),
+                    ),
+                ]),
                 AppButton(
                   variant: AppButtonVariant.text,
-                  onPressed: busy || row['server_updated_at'] == null
+                  onPressed: busy
                       ? null
-                      : () => confirmRestore(row),
-                  child: const Text('Restore to cloud'),
+                      : () => run(() async {
+                          await auth.store.bridge.saveSession(null);
+                          linked = false;
+                          notes = [];
+                          return 'Signed out. Local data remains on this device.';
+                        }, action: 'logout'),
+                  status: status('logout'),
+                  child: const Text('Sign out'),
                 ),
               ],
-            ),
-          space,
-          Sheet([
-            Text('Study notes', style: Theme.of(context).textTheme.titleLarge),
-            space,
-            const Text(
-              'Upload a PDF, PNG, JPEG or WebP up to 10 MiB. Notes may be sent to the configured AI provider. Sync again to collect your questions.',
-            ),
-            space,
-            AppButton(
-              variant: AppButtonVariant.secondary,
-              onPressed: busy
-                  ? null
-                  : () => run(() async {
-                      final file = await auth.store.bridge.pickNote();
-                      if (file == null) return 'No file selected';
-                      await auth.call('study-notes/upload', file: file);
-                      notes = (await auth.call('study-notes') as List<dynamic>)
-                          .cast<Json>();
-                      return 'Upload accepted';
-                    }, action: 'upload'),
-              icon: const Icon(Icons.upload_file),
-              status: status('upload'),
-              child: const Text('Upload study notes'),
-            ),
-            for (final doc in notes)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(doc['original_filename'] as String),
-                subtitle: Text(
-                  doc['failure_reason'] as String? ??
-                      '${doc['status']} · ${doc['generated_question_count']} questions',
-                ),
-              ),
-          ]),
-          AppButton(
-            variant: AppButtonVariant.text,
-            onPressed: busy
-                ? null
-                : () => run(() async {
-                    await auth.store.bridge.saveSession(null);
-                    linked = false;
-                    notes = [];
-                    return 'Signed out. Local data remains on this device.';
-                  }, action: 'logout'),
-            status: status('logout'),
-            child: const Text('Sign out'),
+            ],
           ),
-        ],
-      ],
-    ),
-  );
+        );
 }

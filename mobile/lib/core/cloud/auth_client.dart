@@ -6,23 +6,60 @@ import '../../features/lock_engine/models.dart';
 
 typedef Json = Map<String, dynamic>;
 
+const cloudEndpoint = String.fromEnvironment('FOCUSGUARD_API');
+
+Uri? cloudOrigin(String value) {
+  if (!RegExp(
+    r'^https://[a-zA-Z0-9.\-\[\]:]+/?$',
+    caseSensitive: false,
+  ).hasMatch(value)) {
+    return null;
+  }
+  final uri = Uri.tryParse(value);
+  if (uri == null ||
+      uri.host.isEmpty ||
+      uri.port < 1 ||
+      uri.port > 65535 ||
+      uri.authority.endsWith(':') ||
+      value.endsWith(':') ||
+      value.endsWith(':/')) {
+    return null;
+  }
+  if (!uri.host.contains(':') &&
+      uri.host
+          .split('.')
+          .any(
+            (part) =>
+                part.isEmpty ||
+                part.length > 63 ||
+                part.startsWith('-') ||
+                part.endsWith('-'),
+          )) {
+    return null;
+  }
+  return uri;
+}
+
+final cloudEnabled = cloudOrigin(cloudEndpoint) != null;
+
+enum Denial { eligibility, ownership, identity }
+
 class CloudError implements Exception {
   final int status;
-  const CloudError(this.status);
+  final Denial? denial;
+  const CloudError(this.status, [this.denial]);
 }
 
 class AuthClient {
-  AuthClient(
-    this.store,
-    this.httpClient, {
-    String endpoint = const String.fromEnvironment('FOCUSGUARD_API'),
-  }) : base = Uri.parse(endpoint);
+  AuthClient(this.store, this.httpClient, {String endpoint = cloudEndpoint})
+    : base = cloudOrigin(endpoint) ?? Uri();
   final AppDatabase store;
   final http.Client httpClient;
   final Uri base;
   Future<Json>? _rotation;
 
   Future<Json?> session() async {
+    if (base.host.isEmpty) return null;
     final raw = await store.bridge.session();
     if (raw == null) return null;
     final value = jsonDecode(raw) as Json;
@@ -71,7 +108,16 @@ class AuthClient {
       const Duration(seconds: 30),
     );
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw CloudError(res.statusCode);
+      throw CloudError(
+        res.statusCode,
+        res.statusCode == 403
+            ? (path == 'study-notes/upload'
+                  ? Denial.eligibility
+                  : path.startsWith('sync/')
+                  ? Denial.ownership
+                  : null)
+            : null,
+      );
     }
     return jsonDecode(data);
   }
@@ -80,7 +126,7 @@ class AuthClient {
     if (value['profile_id'] != owner ||
         value['access_token'] is! String ||
         value['refresh_token'] is! String) {
-      throw const CloudError(403);
+      throw const CloudError(403, Denial.identity);
     }
     await store.bridge.saveSession(
       jsonEncode({
@@ -97,9 +143,10 @@ class AuthClient {
     bool login = false,
     String? email,
   }) async {
+    if (base.host.isEmpty) throw const CloudError(0);
     final db = await store.database;
     final row = (await db.query('user_profile')).firstOrNull;
-    if (row == null && !login) throw const CloudError(403);
+    if (row == null && !login) throw const CloudError(403, Denial.identity);
     final fields = row == null
         ? <String>[]
         : await store.bridge.contacts([
@@ -124,7 +171,9 @@ class AuthClient {
             )
             as Json;
     final owner = token['profile_id'] as String;
-    if (row != null && row['id'] != owner) throw const CloudError(403);
+    if (row != null && row['id'] != owner) {
+      throw const CloudError(403, Denial.identity);
+    }
     var accountZone = zone;
     if (login) {
       final profile =
@@ -132,7 +181,7 @@ class AuthClient {
               as Json;
       if (profile['id'] != owner ||
           row != null && row['age'] != profile['age']) {
-        throw const CloudError(403);
+        throw const CloudError(403, Denial.identity);
       }
       accountZone = profile['timezone'] as String;
       if (row == null) {
@@ -185,7 +234,9 @@ class AuthClient {
       'user_profile',
       columns: ['id'],
     )).single;
-    if (user['id'] != pair['profile_id']) throw const CloudError(403);
+    if (user['id'] != pair['profile_id']) {
+      throw const CloudError(403, Denial.identity);
+    }
     Future<dynamic> send(Json p) =>
         _send(path, body: body, file: file, token: p['access_token'] as String);
     try {

@@ -78,7 +78,7 @@ class UsageTrackingService {
             val timeline = Timeline { pkg, span ->
                 if (pkg in targets) spans.add(pkg to span)
             }
-            events.sortedBy { it.time }.forEach(timeline::accept)
+            UsageReplay.apply(events.sortedBy { it.time },timeline)
             // Only restore a missing resume if no later Android transition contradicts it.
             if (timeline.open == null && sameBoot && saved.awake && saved.pkg in targets &&
                 saved.start >= start && saved.start > 0 && confirmed == saved.pkg &&

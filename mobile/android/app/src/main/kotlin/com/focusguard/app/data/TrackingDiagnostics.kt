@@ -41,7 +41,10 @@ class TrackingDiagnostics(ctx: Context) : SQLiteOpenHelper(ctx, "tracking_diagno
         }
     }
 
-    fun clear() = safely { it.delete("events",null,null); it.delete("totals",null,null) }
+    fun clear() {
+        writableDatabase.delete("events",null,null)
+        writableDatabase.delete("totals",null,null)
+    }
 
     fun report(pkg: String, day: String): String = buildString {
         readableDatabase.rawQuery("SELECT source,ms FROM totals WHERE day=? AND pkg=?", arrayOf(day,pkg)).use { c ->

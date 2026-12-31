@@ -52,6 +52,7 @@ class AppDatabase implements FocusApi {
 
   Future<Database> _open() async {
     try {
+      if (factory == null) await bridge.resumeErasure();
       final engine = factory ?? databaseFactory;
       final file = location ?? path.join(await engine.getDatabasesPath(), name);
       return await engine.openDatabase(

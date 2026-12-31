@@ -149,7 +149,12 @@ BLOCKED ${measure(blocked)}""",protected,credited)
             val from=day.atStartOfDay(zone).toInstant().toEpochMilli()
             val until=day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
             if(until>from) {
-                val partial=b.prior.wall==0L || from<b.start && b.prior.wall!=b.start || b.issue!=null
+                // A missing day first observed at noon must never acquire morning coverage.
+                if(from<b.start) exec("""INSERT INTO wellbeing_gaps
+                    SELECT ?,?,?,?,'EVENTS_MISSING' WHERE NOT EXISTS
+                    (SELECT 1 FROM wellbeing_days WHERE user_id=? AND usage_date=?)""",
+                    UUID.randomUUID().toString(),n.user,from,b.start,n.user,day.toString())
+                val partial=b.prior.wall==0L || from<b.start || b.issue!=null
                 exec("""INSERT OR IGNORE INTO wellbeing_days(user_id,usage_date,timezone,day_start_ms,day_end_ms,coverage,goal_id)
                     VALUES(?,?,?,?,?,?,(SELECT id FROM wellbeing_goals WHERE user_id=? AND effective_date<=?
                     ORDER BY effective_date DESC,revision DESC LIMIT 1))""",n.user,day.toString(),zone.id,from,until,
@@ -228,9 +233,8 @@ BLOCKED ${measure(blocked)}""",protected,credited)
             val coveredThrough=minOf(end,through)
             if(coveredThrough<=start) continue
             val gaps=db.rawQuery("""SELECT start_ms,coalesce(end_ms,?) FROM wellbeing_gaps
-                WHERE user_id=? AND start_ms<? AND coalesce(end_ms,?)>? ORDER BY start_ms""",
-                arrayOf(coveredThrough.toString(),user,coveredThrough.toString(),
-                    coveredThrough.toString(),start.toString())).use { c ->
+                WHERE user_id=? AND start_ms<? AND (end_ms IS NULL OR end_ms>?) ORDER BY start_ms""",
+                arrayOf(coveredThrough.toString(),user,coveredThrough.toString(),start.toString())).use { c ->
                 buildList {
                     while(c.moveToNext())
                         add(com.focusguard.app.domain.Span(c.getLong(0),c.getLong(1)))
@@ -247,13 +251,18 @@ BLOCKED ${measure(blocked)}""",protected,credited)
         val zone=ZoneId.of(n.zone)
         val today=time(n.wall,zone).toLocalDate()
         if (b.issue!=null) {
-            exec("UPDATE wellbeing_days SET coverage='PARTIAL',gap_flags=1,discipline_result=NULL WHERE day_end_ms>? AND day_start_ms<=?",b.start,n.wall)
+            exec("UPDATE wellbeing_days SET coverage='PARTIAL',gap_flags=1,discipline_result=NULL WHERE user_id=? AND day_end_ms>? AND day_start_ms<=?",n.user,b.start,maxOf(n.wall,b.prior.wall))
+            if(b.issue=="CLOCK_CHANGE" && b.prior.zone.isNotBlank()) {
+                val previous=time(b.prior.wall,ZoneId.of(b.prior.zone)).toLocalDate()
+                exec("UPDATE wellbeing_days SET coverage='PARTIAL',gap_flags=1,discipline_result=NULL WHERE user_id=? AND usage_date=?",
+                    n.user,previous.toString())
+            }
             if(n.wall>b.start) exec("INSERT INTO wellbeing_gaps VALUES(?,?,?,?,?)",
                 UUID.randomUUID().toString(),n.user,b.start,n.wall,b.issue)
         }
         exec("""UPDATE wellbeing_days SET covered_ms=min(day_end_ms,?)-day_start_ms,
             coverage=CASE WHEN day_end_ms<=? THEN 'COMPLETE' ELSE 'OPEN' END
-            WHERE coverage='OPEN' AND day_start_ms<=?""",n.wall,n.wall,n.wall)
+            WHERE user_id=? AND coverage='OPEN' AND day_start_ms<=?""",n.wall,n.wall,n.user,n.wall)
         refreshPartialCoverage(n.user,b.start,n.wall)
         exec("""INSERT OR REPLACE INTO wellbeing_tracking_state(singleton,last_reconciled_ms,last_committed_ms,
              last_elapsed_ms,boot_count,active_package,shielded,screen_interactive,timezone,session_start_ms,
@@ -283,3 +292,11 @@ BLOCKED ${measure(blocked)}""",protected,credited)
         }
     }
 }
+
+object ReminderPolicy {
+    fun quiet(now:Int,start:Int,end:Int) = if(start<end) now in start until end else now>=start || now<end
+    fun allowed(enabled:Boolean,notifying:Boolean,study:Boolean,quiet:Boolean,count:Int,cap:Int)=
+        enabled && notifying && !study && !quiet && count<minOf(cap,2)
+}
+
+internal fun measure(ms:Long)="$ms ms (${ms/60000} min)"

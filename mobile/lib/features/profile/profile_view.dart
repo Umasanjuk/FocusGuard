@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show MissingPluginException;
 import 'dart:typed_data';
 import '../../shared/widgets/ui.dart';
 import '../wellbeing/charts.dart';
@@ -39,7 +40,7 @@ class ProfileDetails extends ConsumerWidget {
             'Full Name': person.fullName,
             'Email Address': person.email,
             ...local.fields,
-            'Member Since': MaterialLocalizations.of(
+            'Member Since (local profile)': MaterialLocalizations.of(
               context,
             ).formatMediumDate(local.since),
           }.entries) ...[
@@ -57,7 +58,10 @@ class ProfileDetails extends ConsumerWidget {
             onPressed: () async {
               final saved = await Navigator.push<bool>(
                 context,
-                MaterialPageRoute(builder: (_) => EditProfile(person, local)),
+                MaterialPageRoute(
+                  builder: (_) =>
+                      EditProfile(person, local, recoverCamera: true),
+                ),
               );
               if (saved == true && context.mounted) ref.invalidate(personal);
             },
@@ -133,9 +137,15 @@ class ProfileDetails extends ConsumerWidget {
 }
 
 class EditProfile extends StatefulWidget {
-  const EditProfile(this.person, this.local, {super.key});
+  const EditProfile(
+    this.person,
+    this.local, {
+    super.key,
+    this.recoverCamera = false,
+  });
   final Person person;
   final Personal local;
+  final bool recoverCamera;
   @override
   State<EditProfile> createState() => _EditProfileState();
 }
@@ -152,24 +162,45 @@ class _EditProfileState extends State<EditProfile> {
   String get portraitName => [draft['Preferred Name'], draft['Full Name']]
       .map((value) => value?.trim() ?? '')
       .firstWhere((value) => value.isNotEmpty, orElse: () => '');
-  Future<void> pick(bool camera) async {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.recoverCamera) pick(null);
+    });
+  }
+
+  Future<void> pick(bool? camera) async {
     try {
+      if (camera == null &&
+          await profileChannel.invokeMethod<bool>('hasPendingCapture') !=
+              true) {
+        return;
+      }
+      if (!mounted) return;
       final source = await profileChannel.invokeMapMethod<String, Object?>(
-        'profilePhoto',
+        camera == null ? 'recoverPhoto' : 'profilePhoto',
         camera,
       );
-      if (source == null || !mounted) return;
+      if (source == null || !mounted || saving) return;
       final bytes = await Navigator.push<Uint8List>(
         context,
         MaterialPageRoute(builder: (_) => CropPortrait(source)),
       );
       if (mounted && bytes != null) setState(() => image = bytes);
+    } on MissingPluginException {
+      if (camera == null) return;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Photo picker unavailable.')),
+        );
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              'Cannot open photo. Try a different source or a smaller image.',
+              'Cannot open photo. Retake it or choose a smaller image.',
             ),
           ),
         );
@@ -314,7 +345,7 @@ class _EditProfileState extends State<EditProfile> {
                 space,
               ],
               Text(
-                'Member Since · ${MaterialLocalizations.of(context).formatMediumDate(widget.local.since)}',
+                'Member Since (local profile) · ${MaterialLocalizations.of(context).formatMediumDate(widget.local.since)}',
               ),
               space,
               AppButton(

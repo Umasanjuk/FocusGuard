@@ -1,3 +1,4 @@
+import '../../core/cloud/auth_client.dart' show cloudEnabled;
 import '../profile/personal.dart';
 import '../profile/profile_view.dart';
 import '../wellbeing/overview.dart';
@@ -43,6 +44,10 @@ class _HomeState extends ConsumerState<Home> {
     }
     if (!mounted || target == null) return;
     Navigator.of(context).popUntil((r) => r.isFirst);
+    if (target == 'setup') {
+      context.push('/setup');
+      return;
+    }
     setState(() => tab = 1);
     if (target == 'exit') {
       final c = ref.read(focusController);
@@ -221,18 +226,19 @@ class ProfilePage extends ConsumerWidget {
         trailing: const Icon(Icons.chevron_right),
         onTap: () => context.push('/setup'),
       ),
-      ListTile(
-        leading: const Icon(Icons.cloud_outlined),
-        title: const Text('Account & cloud sync'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () async {
-          await Navigator.push(
-            context,
-            MaterialPageRoute<void>(builder: (_) => const CloudPage()),
-          );
-          if (context.mounted) ref.invalidate(personal);
-        },
-      ),
+      if (cloudEnabled)
+        ListTile(
+          leading: const Icon(Icons.cloud_outlined),
+          title: const Text('Account & cloud sync'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            await Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const CloudPage()),
+            );
+            if (context.mounted) ref.invalidate(personal);
+          },
+        ),
       Sheet([
         Text('Signup email · ${p.email}'),
         Text(p.phone),
@@ -308,9 +314,10 @@ class ProfilePage extends ConsumerWidget {
         child: const Text('Protection setup'),
       ),
       space,
-      const Text(
-        'Sync shares your profile, rules, usage and answers with your linked account. Erasing local data leaves cloud records intact.',
-      ),
+      if (cloudEnabled)
+        const Text(
+          'Sync shares your profile, rules, usage and answers with your linked account. Erasing local data leaves cloud records intact.',
+        ),
       space,
       AppButton(
         variant: AppButtonVariant.destructive,

@@ -58,6 +58,7 @@ class NativeBridge {
       _channel.invokeMethod<void>('checkTarget', package);
   Future<void> openSetting(String step) =>
       _channel.invokeMethod<void>('openSetting', step);
+  Future<void> resumeErasure() => _channel.invokeMethod<void>('resumeErasure');
   Future<void> erase() => _channel.invokeMethod<void>('erase');
 
   Future<List<String>> contacts(

@@ -24,6 +24,11 @@ internal class OverlayVisibility<T : Any>(private val isAttached: (T) -> Boolean
     fun visible() = current.get()?.let(isAttached) == true
 }
 
+internal fun detachWindow(remove:()->Unit, attached:()->Boolean):Boolean {
+    try { remove() } catch (_:RuntimeException) { /* Check actual attachment below. */ }
+    return !attached()
+}
+
 // The first three fields identify the shielded session in attach().
 internal fun studyRenderKey(session: String, pkg: String, dark: Boolean, fontScale: Float) =
     listOf("study", session, pkg, dark, fontScale)
@@ -53,15 +58,29 @@ class LockOverlayManager(private val ctx: Context) {
         app.worker.post { app.wellbeing.observe(hint) }
     }
 
+    private var removalGeneration=0L
     fun hide() {
-        if (root!=null) shield("",false)
-        root?.let { runCatching { manager.removeViewImmediate(it) } }
-        root = null
-        iconPath = null
-        rendered = null
-        countdown = null
+        val view=root ?: return
+        val ticket=++removalGeneration
+        fun remove(attempt:Int) {
+            if (ticket!=removalGeneration || view!==root) return
+            if (!detachWindow({ manager.removeViewImmediate(view) }, { view.isAttachedToWindow || view.parent!=null })) {
+                failure="Overlay still attached"
+                if(attempt<3) android.os.Handler(ctx.mainLooper).postDelayed({ remove(attempt+1) },100L shl attempt)
+            } else detached(view)
+        }
+        remove(0)
+    }
+
+    private fun detached(view:ScrollView) {
+        if(root!==view) return
+        root=null
+        shield("",false)
+        iconPath=null
+        rendered=null
+        countdown=null
         pulse?.cancel()
-        pulse = null
+        pulse=null
     }
 
     private fun halo(panel: LinearLayout, colors: OverlayPalette) {
@@ -113,7 +132,9 @@ class LockOverlayManager(private val ctx: Context) {
         if (root != null && !visible) {
             failure = "Detached cached window"
             hide()
+            if(root!=null) return false
         }
+        removalGeneration++
         if (visible && rendered == key) {
             countdown?.text = wait
             return true
@@ -193,12 +214,14 @@ class LockOverlayManager(private val ctx: Context) {
         return attach(panel, colors.background, key)
     }
 
-    fun showStudy(pkg: String, session: String, subject: String, back: () -> Unit, exit: () -> Unit): Boolean {
+    fun showStudy(pkg: String, session: String, subject: String, back: () -> Unit, confirmExit: () -> Unit, exit: () -> Unit): Boolean {
         val config = ctx.resources.configuration
         val dark = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val key = studyRenderKey(session, pkg, dark, config.fontScale)
+        removalGeneration++
         if (visible && rendered == key) return true
         hide()
+        if(root!=null) return false
         failure = null
         val style = OverlayStyle(ctx, dark)
         val colors = style.colors
@@ -231,12 +254,16 @@ class LockOverlayManager(private val ctx: Context) {
             }
             true
         }
-        hold.setOnClickListener { back() } // Accessible tap opens Flutter's exit confirmation path.
+        hold.setOnClickListener { confirmExit() } // Accessible tap opens Flutter's exit confirmation path.
         return attach(panel, colors.background, key)
     }
 
     private fun attach(panel: LinearLayout, bg: Int, key: List<Any?>): Boolean {
         val view = root ?: ScrollView(ctx).apply {
+            addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v:View) = Unit
+                override fun onViewDetachedFromWindow(v:View) { detached(v as ScrollView) }
+            })
             isFillViewport = true
             isClickable = true
         }

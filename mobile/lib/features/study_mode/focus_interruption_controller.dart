@@ -22,6 +22,8 @@ class InterruptionStatus {
   int get sdk => fields['api'] as int? ?? 0;
   bool get contact => fields['contact'] == true;
   bool get enabled => fields['enabled'] == true;
+  bool get needsReview =>
+      enabled && !const {'Ready', 'Active', 'Off'}.contains(dnd);
   bool get repeat => fields['repeat'] != false;
 }
 

@@ -12,6 +12,10 @@ class InterruptionPanel extends ConsumerWidget {
     return Sheet([
       Text('Study Blocking · ${s.blocking}'),
       Text('DND rule · ${s.dnd}'),
+      if (s.needsReview)
+        const Text(
+          'Silencing is unconfirmed. Review Modes or Do Not Disturb in Android Settings.',
+        ),
       Text(
         'Emergency Contact · ${ios
             ? "Manual"
@@ -128,6 +132,10 @@ class InterruptionSetup extends ConsumerWidget {
             space,
             Sheet([
               Text('FocusGuard DND · ${s.dnd}'),
+              if (s.needsReview)
+                const Text(
+                  'Android may have disabled or paused this rule. Review it in Modes or Do Not Disturb. FocusGuard will respect your changes.',
+                ),
               if (s.sdk >= 29) ...[
                 AppToggle(
                   contentPadding: EdgeInsets.zero,
@@ -193,13 +201,8 @@ class InterruptionSetup extends ConsumerWidget {
               ),
             AppButton(
               variant: AppButtonVariant.outlined,
-              onPressed: () => settings('usage'),
-              child: const Text('Usage access'),
-            ),
-            AppButton(
-              variant: AppButtonVariant.outlined,
-              onPressed: () => settings('access'),
-              child: const Text('Accessibility settings'),
+              onPressed: () => context.push('/setup'),
+              child: const Text('Usage and Accessibility setup'),
             ),
             AppButton(
               variant: AppButtonVariant.outlined,

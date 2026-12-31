@@ -13,7 +13,7 @@ import java.time.ZoneId
 class WellbeingCollector(private val host:FocusApplication) {
     private val thread = HandlerThread("wellbeing-reader",Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
     private val reader = Handler(thread.looper)
-    private val hints = mutableListOf<Observation>()
+    private val hints = HintBuffer()
     private val callbacks = mutableListOf<(Boolean)->Unit>()
     private var busy=false
     private var again=false
@@ -51,11 +51,7 @@ class WellbeingCollector(private val host:FocusApplication) {
         host.worker.post {
             if(event.shield==null && !event.off && event.pkg==lastWindow) return@post
             if(event.shield==null) lastWindow=event.pkg
-            if(hints.size>=512) {
-                if(busy) { again=true;return@post }
-                hints.clear()
-            }
-            hints.add(event)
+            hints.offer(event)
             collect()
         }
     }
@@ -147,7 +143,8 @@ class WellbeingCollector(private val host:FocusApplication) {
                 scheduled=runCatching { WellbeingMaintenanceWorker.schedule(host); WellbeingReminderWorker.schedule(host) }.isSuccess
             }
             val now=store.now()
-            val pending=hints.toList()
+            val snapshot=hints.snapshot()
+            val pending=snapshot.events
             val cold=initial
             reader.post {
                 try {
@@ -203,6 +200,7 @@ class WellbeingCollector(private val host:FocusApplication) {
                         WellbeingTimeline.split(s,zone)
                     }
                     if(issue==null && (recovered+playback.ranges).any { it.pkg.isBlank() }) issue="CLASSIFICATION_UNKNOWN"
+                    if(snapshot.overflow && issue==null) issue="COLLECTOR_FAILURE"
                     val active=if(playback.shield.isEmpty()) playback.foreground else playback.shield
                     val since=if(active==prior.active && safe) prior.since else
                         events.lastOrNull { it.pkg==active && it.kind==Kind.RESUME }?.time ?: start
@@ -220,7 +218,7 @@ class WellbeingCollector(private val host:FocusApplication) {
                             if(until<slices.size) host.worker.post { commit(until) }
                             else {
                                 initial=false
-                                hints.subList(0,pending.size).clear()
+                                hints.ack(snapshot)
                                 complete(permitted)
                             }
                         } catch(e:Exception){ failed(e) }
@@ -231,5 +229,3 @@ class WellbeingCollector(private val host:FocusApplication) {
         } catch(e:Exception){ failed(e) }
     }
 }
-
-internal fun measure(ms:Long)="$ms ms (${ms/60000} min)"

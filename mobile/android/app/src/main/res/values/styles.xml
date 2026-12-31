@@ -1,10 +1,10 @@
 <resources>
-    <string name="disclosure">Detects when you open or leave selected apps to measure time and show your chosen limits. FocusGuard uses app identifiers and times on this device. It does not inspect screen text or perform gestures.</string>
+    <string name="disclosure">FocusGuard uses app identifiers and window changes across apps for local screen-time history, diagnostics, app limits and Study Mode blocking. It never reads screen text or passwords or performs gestures. Optional cloud sync in linked builds shares selected usage and rules, not detailed wellbeing history or diagnostics. Decline to leave live blocking off.</string>
     <style name="NormalTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F7F6F0</item>
+        <item name="android:windowBackground">#F8FAFC</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
     <style name="LaunchTheme" parent="NormalTheme">
-        <item name="android:windowBackground">#17372F</item>
+        <item name="android:windowBackground">#F8FAFC</item>
     </style>
 </resources>

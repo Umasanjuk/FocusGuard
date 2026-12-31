@@ -11,6 +11,7 @@ import androidx.work.*
 import com.focusguard.app.FocusApplication
 import com.focusguard.app.MainActivity
 import com.focusguard.app.R
+import com.focusguard.app.SETUP_ACTION
 import com.focusguard.app.domain.ProtectionHealth
 import java.util.concurrent.TimeUnit
 
@@ -140,9 +141,8 @@ class ProtectionMonitor(private val app: FocusApplication) {
                 NotificationManager.IMPORTANCE_HIGH) else NotificationChannel("protection-status",
                 "Protection status",NotificationManager.IMPORTANCE_LOW)
             notifications.createNotificationChannel(channel)
-            val settings = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            val open = if (paused && !enabled && settings.resolveActivity(app.packageManager) != null)
-                settings else Intent(app,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val open = Intent(app,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            if (paused) open.action = SETUP_ACTION
             val tap = PendingIntent.getActivity(app,if (paused) 32 else 31,open,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val note = Notification.Builder(app,channel.id).setSmallIcon(R.drawable.mark)
@@ -155,7 +155,7 @@ class ProtectionMonitor(private val app: FocusApplication) {
 
     @Synchronized fun erase() {
         scheduled = false
-        prefs.edit().clear().apply()
+        check(prefs.edit().clear().commit())
         WorkManager.getInstance(app).cancelUniqueWork(workName)
     }
 }

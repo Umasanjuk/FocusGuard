@@ -9,12 +9,6 @@ import java.time.*
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CompletableFuture
 
-object ReminderPolicy {
-    fun quiet(now:Int,start:Int,end:Int) = if(start<end) now in start until end else now>=start || now<end
-    fun allowed(enabled:Boolean,notifying:Boolean,study:Boolean,quiet:Boolean,count:Int,cap:Int)=
-        enabled && notifying && !study && !quiet && count<minOf(cap,2)
-}
-
 class WellbeingReminderWorker(ctx:Context,params:WorkerParameters):Worker(ctx,params) {
     override fun doWork():Result {
         val host=applicationContext as FocusApplication

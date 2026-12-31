@@ -24,47 +24,9 @@ object WellbeingTimeline {
                 events.none { it.pkg == hint.pkg && it.kind == Kind.RESUME && kotlin.math.abs(it.time-hint.at)<1000 })
                 history.add(Transition(hint.at,Kind.RESUME,hint.pkg,synthetic=true))
         }
-        // Vivo can publish RESUMED just before KEYGUARD_HIDDEN. Delay that
-        // resume until unlock, without billing any of the locked interval.
+        history.removeAll { it.time>end }
         history.sortBy { it.time }
-        var pending: Transition? = null
-        var asleep = false
-        var locked = false
-        for ((i,event) in history.withIndex()) {
-            // Collapse an in-package activity recreation only when no other
-            // foreground, keyguard or screen transition intervened.
-            if(event.kind==Kind.PAUSE && event.pkg==timeline.open?.pkg) {
-                val next=history.getOrNull(i+1)
-                if(next!=null && next.kind==Kind.RESUME && next.pkg==event.pkg &&
-                    next.component==event.component && next.time-event.time<=Tracking.VERIFY) continue
-            }
-            if(event.kind==Kind.RESUME && i>0) {
-                val prior=history[i-1]
-                if(prior.kind==Kind.PAUSE && prior.pkg==event.pkg && event.pkg==timeline.open?.pkg &&
-                    prior.component==event.component && event.time-prior.time<=Tracking.VERIFY) continue
-            }
-            if (event.time > end) break
-            if (event.synthetic && timeline.open?.pkg == event.pkg) continue
-            when(event.kind) {
-                Kind.OFF,Kind.LOCK,Kind.BOOT,Kind.SHUTDOWN -> {
-                    asleep=true
-                    if(event.kind!=Kind.OFF) locked=true
-                    pending=null
-                }
-                Kind.RESUME -> if(asleep) pending=event
-                Kind.PAUSE,Kind.STOP -> if(event.pkg==pending?.pkg) pending=null
-                Kind.UNLOCK,Kind.INTERACTIVE -> {
-                    if(event.kind==Kind.UNLOCK) locked=false
-                    if(!locked) asleep=false
-                }
-                else -> Unit
-            }
-            timeline.accept(event)
-            if(!asleep && pending!=null) {
-                if(event.time-pending.time in 0..3000L) timeline.accept(pending.copy(time=event.time))
-                pending=null
-            }
-        }
+        UsageReplay.apply(history,timeline,groupRotations=true)
         val active = timeline.open
         if (active != null && awake && end > maxOf(start,active.start))
             spans.add(Slice(active.pkg, maxOf(start,active.start),end))

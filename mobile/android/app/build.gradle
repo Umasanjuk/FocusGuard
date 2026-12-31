@@ -1,8 +1,52 @@
 plugins {
     id "com.android.application"
-    id "org.jetbrains.kotlin.android"
     id "dev.flutter.flutter-gradle-plugin"
 }
+// Credentials stay outside source control. Never substitute the debug signing config.
+def keyFile = rootProject.file("key.properties")
+def localKeys = new Properties()
+if (keyFile.isFile()) keyFile.withInputStream { localKeys.load(it) }
+def credential = { name, property ->
+    providers.environmentVariable("FOCUSGUARD_UPLOAD_" + name).orNull ?: localKeys.getProperty(property)
+}
+def upload = [
+    storeFile: credential("STORE_FILE", "storeFile"),
+    storePassword: credential("STORE_PASSWORD", "storePassword"),
+    keyAlias: credential("KEY_ALIAS", "keyAlias"),
+    keyPassword: credential("KEY_PASSWORD", "keyPassword")
+]
+def missing = upload.findAll { k, v -> !v?.trim() }.keySet()
+def uploadFile = upload.storeFile ? rootProject.file(upload.storeFile) : null
+def injected = project.properties.keySet().any { it.startsWith("android.injected.signing.") }
+def validateUpload = tasks.register("validateUploadSigning") {
+    group = "verification"
+    description = "Validate the private upload key without printing credentials."
+    doLast {
+        if (injected) throw new GradleException("Injected signing overrides are disabled.")
+        if (missing) throw new GradleException("Missing upload signing fields: " + missing.join(", "))
+        if (!uploadFile.isFile()) throw new GradleException("Upload keystore file missing.")
+        if (uploadFile.name.equalsIgnoreCase("debug.keystore") || upload.keyAlias.equalsIgnoreCase("androiddebugkey"))
+            throw new GradleException("Debug signing is forbidden for release.")
+        try {
+            def ks = java.security.KeyStore.getInstance(uploadFile, upload.storePassword.toCharArray())
+            def cert = ks.getCertificate(upload.keyAlias)
+            if (!(cert instanceof java.security.cert.X509Certificate) ||
+                cert.subjectX500Principal.name.toLowerCase(Locale.ROOT).contains("cn=android debug") ||
+                !(ks.getKey(upload.keyAlias, upload.keyPassword.toCharArray()) instanceof java.security.PrivateKey))
+                throw new GradleException("A non-debug private upload key is required.")
+            cert.checkValidity()
+        } catch (Exception ignored) {
+            throw new GradleException("Invalid upload keystore, alias, password or certificate. Debug certificates are forbidden.")
+        }
+    }
+}
+
+// Keep compilation and R8 independently testable without creating a distributable.
+tasks.configureEach { task ->
+    if (task.name ==~ /(?i)((assemble|bundle|package|sign|validateSigning|install|publish)Release|packageReleaseBundle|signReleaseBundle|publishRelease.*)/)
+        task.dependsOn(validateUpload)
+}
+
 android {
     namespace = "com.focusguard.app"
     compileSdk = 37
@@ -15,12 +59,32 @@ android {
         versionName = flutter.versionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    signingConfigs {
+        uploadKey {
+            if (missing.isEmpty()) {
+                storeFile = uploadFile
+                storePassword = upload.storePassword
+                keyAlias = upload.keyAlias
+                keyPassword = upload.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.uploadKey
+            minifyEnabled = true
+            shrinkResources = true
+            // Flutter already adds the optimized defaults and this file when shrinking.
+            for (def rules in [getDefaultProguardFile("proguard-android-optimize.txt"), file("proguard-rules.pro")]) {
+                if (!proguardFiles.contains(rules)) proguardFiles.add(rules)
+            }
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
-kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 flutter { source = "../.." }
 dependencies {
     implementation "androidx.work:work-runtime:2.10.1"

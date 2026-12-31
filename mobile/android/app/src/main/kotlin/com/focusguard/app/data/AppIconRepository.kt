@@ -24,7 +24,7 @@ class AppIconRepository(private val context: Context) {
         file?.absolutePath
     }.getOrNull()
 
-    @Synchronized fun clear() { folder.listFiles()?.forEach { it.delete() } }
+    @Synchronized fun clear() { check(folder.deleteRecursively()) }
 
     companion object {
         internal fun cached(dir: File, pkg: String, version: Long, render: (File) -> Unit): File? =

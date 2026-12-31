@@ -51,10 +51,40 @@ internal object LocalProfile {
     }
 }
 
+internal class CaptureCache(cache:File) {
+    val directory=File(cache,"portrait")
+    fun pending(now:Long=System.currentTimeMillis())=directory.listFiles().orEmpty()
+        .filter { it.name.startsWith("capture") && it.extension=="jpg" &&
+            now-it.lastModified() in 0L..86400000L }.maxByOrNull { it.lastModified() }
+    fun clean(now:Long=System.currentTimeMillis()):File? {
+        val files=directory.listFiles().orEmpty()
+        val keep=pending(now)
+        files.filter { it!=keep }.forEach { it.delete() }
+        return keep
+    }
+}
+
+internal object PhotoLimits {
+    fun size(bytes:Long) = require(bytes in 1L..33554432L)
+    fun sample(width:Int,height:Int):Int {
+        require(width in 1..65536 && height in 1..65536)
+        var factor=1
+        while(maxOf(width,height)>1536*factor) factor*=2
+        return factor
+    }
+    fun rotation(exif:Int)=when(exif) {
+        3,4 -> 180
+        5,6 -> 90
+        7,8 -> -90
+        else -> 0
+    }
+}
+
 internal class ProfilePhotos(private val activity: Activity) {
     companion object { const val REQUEST = 4233 }
     private var callback: MethodChannel.Result? = null
-    private val directory = File(activity.cacheDir, "portrait")
+    private val cache=CaptureCache(activity.cacheDir)
+    private val directory=cache.directory
     private var capture: File? = null
 
     fun pick(camera: Boolean, result: MethodChannel.Result) {
@@ -86,9 +116,21 @@ internal class ProfilePhotos(private val activity: Activity) {
         }
     }
 
+    fun recover(result:MethodChannel.Result) {
+        if(callback!=null) return result.error("busy","Picker in use",null)
+        capture=cache.clean() ?: return result.success(null)
+        callback=result
+        complete(Activity.RESULT_OK,null)
+    }
+
     fun complete(code: Int, data: Intent?) {
         val result = callback ?: run {
-            directory.listFiles()?.forEach { it.delete() }
+            val pending=cache.clean()
+            if(code!=Activity.RESULT_OK) pending?.delete()
+            else android.widget.Toast.makeText(activity,
+                if(pending?.exists()==true) "Open Edit Profile to review your photo."
+                else "Photo unavailable. Please retake it in Edit Profile.",
+                android.widget.Toast.LENGTH_LONG).show()
             return
         }
         val file = capture
@@ -129,23 +171,17 @@ internal class ProfilePhotos(private val activity: Activity) {
                     }
                 }
             }
-            require(source.length() in 1L..33554432L)
+            PhotoLimits.size(source.length())
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
             BitmapFactory.decodeFile(source.path, options)
-            require(options.outWidth in 1..65536 && options.outHeight in 1..65536)
-            while (maxOf(options.outWidth, options.outHeight) > 1536 * options.inSampleSize)
-                options.inSampleSize *= 2
+            options.inSampleSize=PhotoLimits.sample(options.outWidth,options.outHeight)
             options.inJustDecodeBounds = false
             val orientation = runCatching {
                 ExifInterface(source.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)
             }.getOrDefault(1)
             val bitmap = requireNotNull(BitmapFactory.decodeFile(source.path, options))
             val matrix = Matrix().apply {
-                when (orientation) {
-                    3, 4 -> setRotate(180f)
-                    5, 6 -> setRotate(90f)
-                    7, 8 -> setRotate(-90f)
-                }
+                setRotate(PhotoLimits.rotation(orientation).toFloat())
                 if (orientation in listOf(2, 4, 5, 7)) postScale(-1f, 1f)
             }
             val image = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)

@@ -18,6 +18,14 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
+internal const val SETUP_ACTION="com.focusguard.app.PROTECTION_SETUP"
+internal fun notificationRoute(action:String?):String? = when(action) {
+    SETUP_ACTION -> "setup"
+    StudyEffects.EXIT -> "exit"
+    StudyEffects.RETURN, "android.app.action.AUTOMATIC_ZEN_RULE" -> "focus"
+    else -> null
+}
+
 class MainActivity : FlutterActivity() {
     private val host get() = application as FocusApplication
     private var channel: MethodChannel? = null
@@ -35,11 +43,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private var phoneResult: MethodChannel.Result? = null
-    private fun route(intent: Intent?): String? = when (intent?.action) {
-        StudyEffects.EXIT -> "exit"
-        StudyEffects.RETURN, "android.app.action.AUTOMATIC_ZEN_RULE" -> "focus"
-        else -> null
-    }
+    private fun route(intent:Intent?)=notificationRoute(intent?.action)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -99,6 +103,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "recoverPhoto") return photos.recover(result)
         if (call.method == "profilePhoto") return photos.pick(call.arguments == true, result)
         if (call.method == "celebrationClear") {
             return result.success(hasWindowFocus() && Device.unlocked(this) &&
@@ -165,7 +170,10 @@ class MainActivity : FlutterActivity() {
         val app = host
         app.worker.post {
             val reply = runCatching {
+                if(call.method!="erase") app.resumeErasure()
                 when (call.method) {
+                    "resumeErasure" -> null
+                    "hasPendingCapture" -> CaptureCache(app.cacheDir).pending()!=null
                     "displayProfile" -> LocalProfile.access(app, call)
                     "zone" -> java.time.ZoneId.systemDefault().id
                     "session" -> app.getSharedPreferences("cloud", MODE_PRIVATE)
@@ -224,7 +232,6 @@ class MainActivity : FlutterActivity() {
                     }
                     "erase" -> {
                         app.erase()
-                        requireNotNull(getSystemService(NotificationManager::class.java)).cancelAll()
                         null
                     }
                     "seal", "reveal" -> ContactVault.transform(
@@ -317,14 +324,7 @@ class MainActivity : FlutterActivity() {
                 }
                 if (!opened) startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, self))
             }
-            "battery" -> {
-                val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                if (requireNotNull(getSystemService(PowerManager::class.java)).isIgnoringBatteryOptimizations(packageName))
-                    startActivity(list)
-                else runCatching {
-                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, self))
-                }.getOrElse { startActivity(list) }
-            }
+            "battery" -> openSetting("details")
             "policy" -> startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
             "promotion" -> if (Build.VERSION.SDK_INT >= 36) {
                 try {

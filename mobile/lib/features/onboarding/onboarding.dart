@@ -1,3 +1,4 @@
+import '../../core/cloud/auth_client.dart' show cloudEnabled;
 import '../cloud/cloud_page.dart';
 import '../../shared/widgets/ui.dart';
 
@@ -108,29 +109,32 @@ class _OnboardingState extends ConsumerState<Onboarding> {
               }
               if (i == 3 &&
                   (!RegExp(r'^\d{1,3}$').hasMatch(v) ||
-                      (int.tryParse(v) ?? 0) < 5 ||
+                      (int.tryParse(v) ?? 0) < 13 ||
                       (int.tryParse(v) ?? 0) > 120)) {
-                return 'Enter an age from 5 to 120';
+                return 'This age is outside the supported range.';
               }
               return null;
             },
           ),
           space,
         ],
-        AppButton(
-          variant: AppButtonVariant.text,
-          onPressed: saving
-              ? null
-              : () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => const CloudPage(restore: true),
+        if (cloudEnabled)
+          AppButton(
+            variant: AppButtonVariant.text,
+            onPressed: saving
+                ? null
+                : () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const CloudPage(restore: true),
+                    ),
                   ),
-                ),
-          child: const Text('Restore a cloud account'),
-        ),
-        const Text(
-          'Your name, email and phone are saved in your private local profile. They stay on this device unless you link a cloud account. Age locks after confirmation.',
+            child: const Text('Restore a cloud account'),
+          ),
+        Text(
+          !cloudEnabled
+              ? 'Your profile stays on this device. Age locks after confirmation.'
+              : 'Your name, email and phone are saved in your private local profile. They stay on this device unless you link a cloud account. Age locks after confirmation.',
         ),
         space,
         AppButton(

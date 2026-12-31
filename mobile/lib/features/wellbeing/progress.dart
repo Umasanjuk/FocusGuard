@@ -404,13 +404,14 @@ Future<Progress> evaluate(
     orderBy: 'effective_date DESC,revision DESC',
     limit: 1,
   )).firstOrNull;
-  final exclusions = {
-    for (final r in await t.query(
-      'wellbeing_goal_exclusions',
-      where: 'goal_id=?',
-      whereArgs: [latest?['id']],
-    ))
-      r['package_name'] as String,
+  final exclusions = <String>{
+    if (latest != null)
+      for (final r in await t.query(
+        'wellbeing_goal_exclusions',
+        where: 'goal_id=?',
+        whereArgs: [latest['id']],
+      ))
+        r['package_name'] as String,
   };
   final baseline = medianMinutes(recent.reversed);
   final next = latest == null

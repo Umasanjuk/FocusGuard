@@ -100,7 +100,7 @@ final studyData = StreamProvider.autoDispose<(String, Json)>((ref) async* {
       : <Json>[];
   final device = localStudy(local, DateTime.now());
   yield ('This device', device);
-  if (app is! AppDatabase) return;
+  if (!cloudEnabled || app is! AppDatabase) return;
   final client = http.Client();
   ref.onDispose(client.close);
   try {
