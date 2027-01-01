@@ -27,6 +27,19 @@ internal fun notificationRoute(action:String?):String? = when(action) {
 }
 
 class MainActivity : FlutterActivity() {
+    private companion object {
+        val firstActivity = java.util.concurrent.atomic.AtomicBoolean(true)
+    }
+
+    private var introEligible = false
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        introEligible = firstActivity.getAndSet(false) && savedInstanceState == null &&
+            intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
+            !com.focusguard.app.overlay.LockOverlayManager.hasOverlay()
+        super.onCreate(savedInstanceState)
+    }
+
     private val host get() = application as FocusApplication
     private var channel: MethodChannel? = null
 
@@ -46,6 +59,7 @@ class MainActivity : FlutterActivity() {
     private fun route(intent:Intent?)=notificationRoute(intent?.action)
 
     override fun onNewIntent(intent: Intent) {
+        introEligible = false
         super.onNewIntent(intent)
         setIntent(intent)
         if (route(intent) != null) channel?.invokeMethod("studyRoute", null)
@@ -103,6 +117,12 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "manufacturer") return result.success(Build.MANUFACTURER)
+        if (call.method == "consumeBrandIntro") {
+            val play = introEligible && !com.focusguard.app.overlay.LockOverlayManager.hasOverlay()
+            introEligible = false
+            return result.success(play)
+        }
         if (call.method == "recoverPhoto") return photos.recover(result)
         if (call.method == "profilePhoto") return photos.pick(call.arguments == true, result)
         if (call.method == "celebrationClear") {

@@ -35,102 +35,107 @@ class ProfileDetails extends ConsumerWidget {
         Sheet([
           Portrait(local.name(person), local.photo),
           space,
-          Text('Personal information', style: style.titleLarge),
-          for (final e in {
-            'Full Name': person.fullName,
-            'Email Address': person.email,
-            ...local.fields,
-            'Member Since (local profile)': MaterialLocalizations.of(
-              context,
-            ).formatMediumDate(local.since),
-          }.entries) ...[
-            smallSpace,
-            Text(
-              e.key == 'Age' ? 'Display age' : e.key,
-              style: style.labelMedium?.copyWith(
-                color: AppColors.of(context).textSecondary,
-              ),
-            ),
-            Text(e.value),
-          ],
-          space,
-          AppButton(
-            onPressed: () async {
-              final saved = await Navigator.push<bool>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) =>
-                      EditProfile(person, local, recoverCamera: true),
-                ),
-              );
-              if (saved == true && context.mounted) ref.invalidate(personal);
-            },
-            icon: const Icon(Icons.edit_outlined),
-            child: const Text('Edit Profile'),
+          Text(
+            local.name(person),
+            textAlign: TextAlign.center,
+            style: style.titleLarge,
+          ),
+          Text(
+            'Member since · ${MaterialLocalizations.of(context).formatMediumDate(local.since)}',
+            textAlign: TextAlign.center,
           ),
         ]),
         space,
-        Sheet([
-          Text('Profile Statistics', style: style.titleLarge),
-          if (p == null)
-            Text(stats.hasError ? 'Statistics unavailable' : 'Reading history…')
-          else ...[
-            smallSpace,
-            for (final entry in {
-              'Consistency': p.visits,
-              'Discipline': p.goals,
-            }.entries) ...[
-              Text(entry.key, style: style.titleMedium),
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                spacing: 12,
-                runSpacing: 6,
+        if (p == null)
+          Text(stats.hasError ? 'Statistics unavailable' : 'Reading history…')
+        else
+          LayoutBuilder(
+            builder: (context, box) {
+              final tiles = <Widget>[
+                for (final e in {
+                  'Consistency': p.visits,
+                  'Discipline': p.goals,
+                }.entries)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(e.key, style: style.titleSmall),
+                      Text(
+                        '${e.value.current} ${e.value.current == 1 ? "day" : "days"}',
+                        style: style.titleMedium,
+                      ),
+                      const Text('Best'),
+                      Text(
+                        '${e.value.best} ${e.value.best == 1 ? "day" : "days"}',
+                      ),
+                    ],
+                  ),
+                Text(
+                  'Total Time Saved · ${saved == null ? "Building baseline" : reading(saved)}',
+                ),
+                Text(
+                  'Goals Achieved · ${p.days.values.where((d) => d["discipline_result"] == 1).length}',
+                ),
+                Text('Badges Earned · ${p.awards.length} / 14'),
+                Text('Active Days · ${p.visits.total}'),
+              ];
+              return Table(
+                defaultVerticalAlignment:
+                    TableCellVerticalAlignment.intrinsicHeight,
                 children: [
-                  for (final metric in {
-                    'Current Streak': entry.value.current,
-                    'Longest Streak': entry.value.best,
-                  }.entries)
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  for (var i = 0; i < 6; i += 2)
+                    TableRow(
                       children: [
-                        Text(
-                          metric.key,
-                          style: style.labelMedium?.copyWith(
-                            color: AppColors.of(context).textSecondary,
+                        for (final tile in tiles.skip(i).take(2))
+                          Padding(
+                            padding: const EdgeInsets.all(3),
+                            child: Sheet([tile], padding: 12),
                           ),
-                        ),
-                        Text(
-                          '${metric.value} ${metric.value == 1 ? 'day' : 'days'}',
-                          style: style.titleMedium,
-                        ),
                       ],
                     ),
                 ],
-              ),
+              );
+            },
+          ),
+        ExpansionTile(
+          title: const Text('Personal details'),
+          leading: const Icon(Icons.person_outline),
+          children: [
+            for (final e in {
+              'Full Name': person.fullName,
+              'Email Address': person.email,
+              ...local.fields,
+              'Member Since (local profile)': MaterialLocalizations.of(
+                context,
+              ).formatMediumDate(local.since),
+            }.entries) ...[
               smallSpace,
+              Text(
+                e.key == 'Age' ? 'Display age' : e.key,
+                style: style.labelMedium?.copyWith(
+                  color: AppColors.of(context).textSecondary,
+                ),
+              ),
+              Text(e.value),
             ],
-            const Divider(),
-            Text(
-              'Total Time Saved · ${saved == null ? "Building baseline" : reading(saved)}',
-            ),
-            Text(
-              'Sum of decreases across consecutive complete days.',
-              style: style.bodySmall,
-            ),
-            smallSpace,
-            Text(
-              'Goals Achieved · ${p.days.values.where((d) => d["discipline_result"] == 1).length}',
-            ),
-            Text('Badges Earned · ${p.awards.length} / 14'),
-            Text('Active Days · ${p.visits.total}'),
-            Text(
-              'Activity history covers up to 730 days.',
-              style: style.bodySmall,
+            const Text(
+              'Time saved sums decreases across consecutive complete days. History covers up to 730 days.',
             ),
           ],
-        ]),
-        space,
+        ),
+        AppButton(
+          onPressed: () async {
+            final saved = await Navigator.push<bool>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => EditProfile(person, local, recoverCamera: true),
+              ),
+            );
+            if (saved == true && context.mounted) ref.invalidate(personal);
+          },
+          icon: const Icon(Icons.edit_outlined),
+          child: const Text('Edit Profile'),
+        ),
       ],
     );
   }

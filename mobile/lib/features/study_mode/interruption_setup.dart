@@ -11,25 +11,31 @@ class InterruptionPanel extends ConsumerWidget {
     final ios = ref.watch(interruptions) is IOSFocusInterruptionController;
     return Sheet([
       Text('Study Blocking · ${s.blocking}'),
-      Text('DND rule · ${s.dnd}'),
-      if (s.needsReview)
-        const Text(
-          'Silencing is unconfirmed. Review Modes or Do Not Disturb in Android Settings.',
-        ),
-      Text(
-        'Emergency Contact · ${ios
-            ? "Manual"
-            : s.contact
-            ? "Parents saved"
-            : "Not set"}',
+      ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        title: Text('DND rule · ${s.dnd}'),
+        children: [
+          if (s.needsReview)
+            const Text(
+              'Silencing is unconfirmed. Review Modes or Do Not Disturb in Android Settings.',
+            ),
+          Text(
+            'Emergency Contact · ${ios
+                ? "Manual"
+                : s.contact
+                ? "Parents saved"
+                : "Not set"}',
+          ),
+          Text('Notifications · ${s.notifications}'),
+        ],
       ),
-      Text('Notifications · ${s.notifications}'),
+      if (s.needsReview) const Text('Check Do Not Disturb in Settings.'),
       if (s.contact)
         AppButton(
           variant: AppButtonVariant.success,
           icon: const Icon(Icons.phone_outlined),
           child: const Text('Call Parents'),
-          onPressed: () => _attempt(context, controller.platform.dial),
+          onPressed: () => dialParents(context, controller),
         ),
       AppButton(
         variant: AppButtonVariant.text,
@@ -46,6 +52,9 @@ class InterruptionPanel extends ConsumerWidget {
     ]);
   }
 }
+
+Future<void> dialParents(BuildContext context, StudyController controller) =>
+    _attempt(context, controller.platform.dial);
 
 Future<void> _attempt(
   BuildContext context,

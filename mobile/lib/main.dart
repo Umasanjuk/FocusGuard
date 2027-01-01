@@ -1,3 +1,4 @@
+import 'features/splash/brand_intro.dart';
 import 'features/wellbeing/overview.dart';
 import 'dart:async';
 import 'shared/widgets/ui.dart';
@@ -76,6 +77,7 @@ class _FocusGuardState extends ConsumerState<FocusGuard>
   @override
   Widget build(BuildContext context) => MaterialApp.router(
     title: 'FocusGuard',
+    builder: (_, child) => BrandIntro(child: child!),
     theme: theme(Brightness.light),
     darkTheme: theme(Brightness.dark),
     debugShowCheckedModeBanner: false,

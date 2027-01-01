@@ -46,7 +46,15 @@ class BudgetCard extends StatelessWidget {
             ],
           ),
           smallSpace,
-          Text('${duration(b.secondsUsed)} used   ·   $status'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('${duration(b.secondsUsed)} used'),
+              StatusPill(status),
+            ],
+          ),
           if (b.enabled) ...[
             space,
             LinearProgressIndicator(
@@ -59,11 +67,21 @@ class BudgetCard extends StatelessWidget {
             ),
             smallSpace,
             Text(
-              '${b.minutes} min budget${b.extraSeconds > 0 ? ' + ${b.extraSeconds ~/ 60} min' : ''}${quiz ? '   ·   ${b.lives} of 3 lives' : ''}',
+              '${b.minutes} min budget${b.extraSeconds > 0 ? ' + ${b.extraSeconds ~/ 60} min' : ''}',
             ),
           ],
           if (quiz && b.enabled)
-            Text('Each correct answer earns ${b.extension} min.'),
+            ExpansionTile(
+              title: const Text('How limits work'),
+              children: [
+                Text(
+                  '${b.lives} of 3 lives remaining. Each correct answer earns ${b.extension} min. A miss costs one of three lives and starts a 30-second cooldown. At zero lives the app stays locked until midnight.',
+                ),
+                const Text(
+                  'Remove tomorrow keeps protection on today. Urgent removal needs confirmation. Scheduled windows apply even with time left.',
+                ),
+              ],
+            ),
           if (b.removing)
             const Text('Removed tomorrow')
           else if (b.nextMinutes != null)
@@ -80,7 +98,7 @@ class BudgetCard extends StatelessWidget {
               icon: const Icon(Icons.lock_outline),
               child: const Text("Locked · View options"),
             ),
-        ]),
+        ], padding: 14),
       ),
     );
   }
@@ -113,17 +131,26 @@ class Limits extends StatelessWidget {
     const SizedBox(height: 32),
     Text('Scheduled windows', style: Theme.of(context).textTheme.titleLarge),
     smallSpace,
-    const Text(
-      'These windows pause the apps you select, even if they have time left.',
-    ),
+    if (!s.quizMode)
+      const ExpansionTile(
+        title: Text('How limits work'),
+        children: [
+          Text(
+            'Scheduled windows pause selected apps even with time left. Review removal options under Remove an app.',
+          ),
+        ],
+      ),
     space,
     for (final w in s.windows) ...[
       Sheet([
         ListTile(
           contentPadding: EdgeInsets.zero,
-          title: Text(w.title),
+          title: Wrap(
+            spacing: 6,
+            children: [Text(w.title), StatusPill(w.enabled ? 'On' : 'Off')],
+          ),
           subtitle: Text(
-            '${clock(w.startMinute)} – ${clock(w.endMinute)}${w.enabled ? '' : ' · Off'}\n${w.days.map((i) => days[i - 1]).join(' · ')}',
+            '${clock(w.startMinute)} – ${clock(w.endMinute)}\n${w.days.map((i) => days[i - 1]).join(' · ')}',
           ),
           isThreeLine: true,
           trailing: const Icon(Icons.edit_outlined),

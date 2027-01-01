@@ -80,48 +80,58 @@ class Medal extends StatelessWidget {
 }
 
 class GalleryLink extends ConsumerWidget {
-  const GalleryLink({this.progress, super.key});
+  const GalleryLink({this.progress, super.key, this.compact = false});
+  final bool compact;
   final Progress? progress;
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    leading: const Icon(Icons.workspace_premium_outlined),
-    title: const Text('Achievements'),
-    subtitle: progress == null ? null : Text('${progress!.xp} Wellbeing XP'),
-    trailing: const Icon(Icons.chevron_right),
-    onTap: () async {
-      var data = progress;
-      if (data == null) {
-        final app = ref.read(api);
-        if (app is! AppDatabase) return;
-        try {
-          final db = await app.database;
-          data = await db.transaction((t) async {
-            final user = (await t.query(
-              'user_profile',
-              columns: ['id'],
-            )).single['id'];
-            return evaluate(t, user, DateTime.now());
-          });
-        } catch (_) {
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Achievements unavailable. Try again.'),
-              ),
-            );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final link = ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.workspace_premium_outlined),
+      title: const Text('Achievements'),
+      subtitle: progress == null ? null : Text('${progress!.xp} Wellbeing XP'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () async {
+        var data = progress;
+        if (data == null) {
+          final app = ref.read(api);
+          if (app is! AppDatabase) return;
+          try {
+            final db = await app.database;
+            data = await db.transaction((t) async {
+              final user = (await t.query(
+                'user_profile',
+                columns: ['id'],
+              )).single['id'];
+              return evaluate(t, user, DateTime.now());
+            });
+          } catch (_) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Achievements unavailable. Try again.'),
+                ),
+              );
+            }
+            return;
           }
-          return;
         }
-      }
-      if (context.mounted) {
-        Navigator.push(
-          context,
-          MaterialPageRoute<void>(builder: (_) => Gallery(data!)),
-        );
-      }
-    },
-  );
+        if (context.mounted) {
+          Navigator.push(
+            context,
+            MaterialPageRoute<void>(builder: (_) => Gallery(data!)),
+          );
+        }
+      },
+    );
+    return compact
+        ? AppIconButton(
+            tooltip: 'Achievements',
+            icon: link.leading!,
+            onPressed: link.onTap,
+          )
+        : link;
+  }
 }
 
 class Gallery extends StatelessWidget {
@@ -188,12 +198,33 @@ class Gallery extends StatelessWidget {
 }
 
 class Celebration extends StatelessWidget {
-  const Celebration(this.award, {super.key, this.name});
+  const Celebration(this.award, {super.key, this.name, this.history});
+  final Progress? history;
   final String? name;
   final Award award;
   @override
   Widget build(BuildContext context) {
-    final badge = Medal(award.gold, award.days, size: 92);
+    final end = DateTime.parse(award.date);
+    final week = [
+      for (int i = -6; i <= 0; i++)
+        history?.days[dateKey(
+          DateTime(end.year, end.month, end.day + i),
+        )]?[award.gold ? 'discipline_result' : 'consistency_result'],
+    ];
+    final tint = award.gold ? AppColors.goldMedal : AppColors.sageMedal;
+    final badge = DecoratedBox(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(
+            color: tint.withValues(alpha: .4),
+            blurRadius: 30,
+            spreadRadius: 5,
+          ),
+        ],
+      ),
+      child: Medal(award.gold, award.days, size: 84),
+    );
     return AlertDialog(
       scrollable: true,
       title: Text(award.title, textAlign: TextAlign.center),
@@ -215,14 +246,38 @@ class Celebration extends StatelessWidget {
             ),
           space,
           Text(
-            '${award.track} · ${award.days} days',
+            '${award.days}',
+            style: Theme.of(context).textTheme.displayLarge,
             textAlign: TextAlign.center,
+          ),
+          Text('${award.track} · days'),
+          smallSpace,
+          Semantics(
+            label:
+                '${week.where((v) => v == 1).length} qualifying days recorded in the week ending ${award.date}',
+            child: Row(
+              children: [
+                for (var i = 0; i < 7; i++)
+                  Expanded(
+                    child: Container(
+                      margin: const EdgeInsets.all(2),
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: week[i] == 1
+                            ? tint
+                            : AppColors.of(context).highest,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
           smallSpace,
           Text(
             award.gold
-                ? 'You stayed within your goal on fully tracked days. Your steady choices add up.'
-                : 'You kept making time to check in or focus. Keep building that rhythm.',
+                ? 'Your steady choices add up.'
+                : 'You kept making time to focus.',
             textAlign: TextAlign.center,
           ),
           space,
@@ -314,7 +369,8 @@ class _CelebrationQueueState extends ConsumerState<CelebrationQueue>
         final accepted = await showDialog<bool>(
           context: context,
           barrierDismissible: false,
-          builder: (_) => Celebration(a, name: widget.name),
+          builder: (_) =>
+              Celebration(a, name: widget.name, history: widget.progress),
         );
         if (accepted != true) break;
         await acknowledge(db, a, DateTime.now().millisecondsSinceEpoch);

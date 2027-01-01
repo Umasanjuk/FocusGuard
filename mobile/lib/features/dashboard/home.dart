@@ -1,3 +1,6 @@
+import '../permissions/tutorials/tutorial_sheet.dart';
+import '../profile/portrait.dart';
+import '../wellbeing/wellbeing_repository.dart';
 import '../../core/cloud/auth_client.dart' show cloudEnabled;
 import '../profile/personal.dart';
 import '../profile/profile_view.dart';
@@ -109,11 +112,15 @@ class _HomeState extends ConsumerState<Home> {
           child: KeyedSubtree(
             key: ValueKey(tab),
             child: [
-              Dashboard(s, () => setState(() => tab = 2)),
+              Dashboard(
+                s,
+                () => setState(() => tab = 2),
+                navigate: (i) => setState(() => tab = i),
+              ),
               const FocusPage(),
               Limits(s),
               Insights(s),
-              ProfilePage(s),
+              ProfilePage(s, navigate: (i) => setState(() => tab = i)),
             ][tab],
           ),
         ),
@@ -123,7 +130,8 @@ class _HomeState extends ConsumerState<Home> {
 }
 
 class Dashboard extends ConsumerWidget {
-  const Dashboard(this.s, this.openLimits, {super.key});
+  final ValueChanged<int>? navigate;
+  const Dashboard(this.s, this.openLimits, {super.key, this.navigate});
   final Overview s;
   final VoidCallback openLimits;
   @override
@@ -132,55 +140,92 @@ class Dashboard extends ConsumerWidget {
     final first =
         local?.name(s.profile!) ??
         s.profile!.fullName.trim().split(RegExp(r'\s+')).first;
+    final progress = ref.watch(reports(Period.today)).valueOrNull?.progress;
+    final now = DateTime.now();
+    DateTime? next;
+    String? nextName;
+    for (final w in s.windows.where((w) => w.enabled)) {
+      for (var i = 0; i <= 7; i++) {
+        final d = DateTime(now.year, now.month, now.day + i, 0, w.startMinute);
+        if (w.days.contains(d.weekday) &&
+            d.isAfter(now) &&
+            (next == null || d.isBefore(next))) {
+          next = d;
+          nextName = w.title;
+        }
+      }
+    }
     return Body([
-      Heading(
-        'FocusGuard    /    ${MaterialLocalizations.of(context).formatShortDate(DateTime.parse(s.day))}',
-        'Hello, $first.',
+      Row(
+        children: [
+          SizedBox.square(dimension: 48, child: Portrait(first, local?.photo)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Hello, $first.',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+          ),
+          GalleryLink(progress: progress, compact: true),
+        ],
       ),
-      TodayOverview(s),
+      if (progress != null)
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            StatusPill('Consistency · ${progress.visits.current}'),
+            StatusPill('Discipline · ${progress.goals.current}'),
+          ],
+        ),
       space,
+      TodayOverview(s, insights: () => navigate?.call(3)),
+      smallSpace,
       Sheet([
         ProtectionStatus(s.health),
+        if (next != null)
+          Text(
+            'Next · $nextName · ${MaterialLocalizations.of(context).formatShortDate(next)} ${clock(next.hour * 60 + next.minute)}',
+          ),
         if (!s.notifications)
           const Text(
             'Protection alerts unavailable. Enable notifications in Protection setup.',
           ),
       ], padding: 14),
-      const SizedBox(height: 26),
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              'Daily limits',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-          ),
-          if (s.budgets.isNotEmpty)
-            AppIconButton(
-              tooltip: 'Add an app',
-              icon: const Icon(Icons.add_circle_outline),
-              onPressed: () => context.push('/picker'),
-            ),
-        ],
-      ),
-      space,
+      smallSpace,
       if (s.budgets.isEmpty)
-        Sheet([
-          const Text('Start with one app you often open without thinking.'),
-          space,
-          AppButton(
-            variant: AppButtonVariant.primary,
-            onPressed: () => context.push('/picker'),
-            child: const Text('Choose an app'),
-          ),
-        ]),
-      for (final b in s.budgets) BudgetCard(b, s.quizMode),
-      if (s.budgets.isNotEmpty)
         AppButton(
-          variant: AppButtonVariant.secondary,
-          onPressed: openLimits,
-          child: const Text('Manage limits'),
+          variant: AppButtonVariant.text,
+          onPressed: () => context.push('/picker'),
+          child: const Text('Choose an app'),
+        )
+      else
+        ExpansionTile(
+          title: Text(
+            s.budgets.length == 1
+                ? s.budgets.first.app.label
+                : 'Daily limits · ${s.budgets.length}',
+          ),
+          children: [
+            for (final b in s.budgets) BudgetCard(b, s.quizMode),
+            AppButton(
+              variant: AppButtonVariant.text,
+              onPressed: () => context.push('/picker'),
+              child: const Text('Add an app'),
+            ),
+            AppButton(
+              variant: AppButtonVariant.secondary,
+              onPressed: openLimits,
+              child: const Text('Manage limits'),
+            ),
+          ],
         ),
+      AppButton(
+        onPressed: () => navigate?.call(1),
+        icon: const Icon(Icons.play_arrow_rounded),
+        child: const Text('Start focus session'),
+      ),
+      smallSpace,
     ]);
   }
 }
@@ -190,17 +235,13 @@ class Insights extends StatelessWidget {
   final Overview s;
   @override
   Widget build(BuildContext context) {
-    return Body([
-      const Heading('Screen time', 'Your patterns'),
-      VisualAnalytics(s.budgets),
-      space,
-      const StudyInsights(),
-    ]);
+    return VisualAnalytics(s.budgets, footer: const StudyInsights());
   }
 }
 
 class ProfilePage extends ConsumerWidget {
-  const ProfilePage(this.s, {super.key});
+  final ValueChanged<int>? navigate;
+  const ProfilePage(this.s, {super.key, this.navigate});
   final Overview s;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -210,8 +251,9 @@ class ProfilePage extends ConsumerWidget {
     final w = s.wellness;
     Future<void> wellness(Wellness update) =>
         commit(context, ref, (a) => a.setWellness(update));
+    final report = ref.watch(reports(Period.today)).valueOrNull;
     return Body([
-      Heading('Private profile', local?.name(p) ?? p.fullName),
+      if (local == null) Heading('Private profile', p.fullName),
       if (local != null) ProfileDetails(p, local),
       if (info.hasError)
         AppButton(
@@ -226,6 +268,22 @@ class ProfilePage extends ConsumerWidget {
         trailing: const Icon(Icons.chevron_right),
         onTap: () => context.push('/setup'),
       ),
+      for (final entry in const {
+        'Daily goal & exclusions': Icons.track_changes,
+        'Reminders': Icons.notifications_outlined,
+      }.entries)
+        ListTile(
+          leading: Icon(entry.value),
+          title: Text(entry.key),
+          onTap: report == null
+              ? null
+              : () => TodayOverview(s).edit(context, ref, report, entry.key),
+        ),
+      ListTile(
+        leading: const Icon(Icons.school_outlined),
+        title: const Text('Setup guides'),
+        onTap: () => showGuides(context, ref, (i) => navigate?.call(i)),
+      ),
       if (cloudEnabled)
         ListTile(
           leading: const Icon(Icons.cloud_outlined),
@@ -239,20 +297,23 @@ class ProfilePage extends ConsumerWidget {
             if (context.mounted) ref.invalidate(personal);
           },
         ),
-      Sheet([
-        Text('Signup email · ${p.email}'),
-        Text(p.phone),
-        space,
-        Text(
-          'Age at signup · ${p.age} · Locked',
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        Text(
-          s.quizMode
-              ? 'Cognitive friction · 3 lives per app'
-              : 'Gentle wellness · Calm lock',
-        ),
-      ]),
+      ExpansionTile(
+        title: const Text('Privacy & data'),
+        children: [
+          Text('Signup email · ${p.email}'),
+          Text(p.phone),
+          space,
+          Text(
+            'Age at signup · ${p.age} · Locked',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          Text(
+            s.quizMode
+                ? 'Cognitive friction · 3 lives per app'
+                : 'Gentle wellness · Calm lock',
+          ),
+        ],
+      ),
       space,
       if (!s.quizMode) ...[
         Sheet([
@@ -308,12 +369,6 @@ class ProfilePage extends ConsumerWidget {
         ]),
         space,
       ],
-      AppButton(
-        variant: AppButtonVariant.outlined,
-        onPressed: () => context.push('/setup'),
-        child: const Text('Protection setup'),
-      ),
-      space,
       if (cloudEnabled)
         const Text(
           'Sync shares your profile, rules, usage and answers with your linked account. Erasing local data leaves cloud records intact.',

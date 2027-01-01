@@ -5,6 +5,7 @@ import 'dart:async';
 import 'app_button.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_dimensions.dart';
+import '../../core/theme/app_colors.dart';
 export '../../core/theme/app_colors.dart';
 export '../../core/theme/app_dimensions.dart';
 export '../../core/theme/app_motion.dart';
@@ -251,4 +252,28 @@ class _MarkPainter extends CustomPainter {
   @override
   bool shouldRepaint(_MarkPainter oldDelegate) =>
       oldDelegate.color != color || oldDelegate.progress != progress;
+}
+
+class StatusPill extends StatelessWidget {
+  const StatusPill(this.label, {super.key});
+  final String label;
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.secondaryContainer,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        child: Text(
+          label,
+          style: Theme.of(
+            context,
+          ).textTheme.labelMedium?.copyWith(color: c.onSecondaryContainer),
+        ),
+      ),
+    );
+  }
 }

@@ -85,8 +85,7 @@ class _WindowState extends ConsumerState<WindowEditor> {
                 }
               },
             ),
-          if (end < start)
-            const Text('Ends the following morning or afternoon.'),
+          if (end < start) const StatusPill('Ends the next day'),
           AppToggle(
             title: const Text('Enabled'),
             value: enabled,
@@ -111,7 +110,13 @@ class _WindowState extends ConsumerState<WindowEditor> {
           ],
         ),
         space,
-        const Text('Apps to pause'),
+        Wrap(
+          spacing: 8,
+          children: [
+            const Text('Apps to pause'),
+            StatusPill('${packages.length} selected'),
+          ],
+        ),
         for (final b in list)
           CheckboxListTile(
             title: Text(b.app.label),

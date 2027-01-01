@@ -3,15 +3,33 @@ import 'wellbeing_repository.dart';
 import 'progress.dart';
 
 class GoalEditor extends StatefulWidget {
-  const GoalEditor(this.report, this.repo, {this.modify = false, super.key});
+  const GoalEditor(
+    this.report,
+    this.repo, {
+    this.modify = false,
+    this.showReminders = false,
+    super.key,
+  });
   final Report report;
   final WellbeingRepository repo;
-  final bool modify;
+  final bool modify, showReminders;
   @override
   State<GoalEditor> createState() => _GoalEditorState();
 }
 
 class _GoalEditorState extends State<GoalEditor> {
+  final remindersKey = GlobalKey();
+  @override
+  void initState() {
+    super.initState();
+    if (widget.showReminders) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = remindersKey.currentContext;
+        if (target != null) Scrollable.ensureVisible(target, alignment: .15);
+      });
+    }
+  }
+
   late final p = widget.report.progress;
   late final excluded = {...p.exclusions};
   late var minutes =
@@ -147,6 +165,7 @@ class _GoalEditorState extends State<GoalEditor> {
               onChanged: (v) => floor = v,
             ),
           AppToggle(
+            key: remindersKey,
             title: const Text('Gentle reminders'),
             value: reminders,
             onChanged: (v) => setState(() => reminders = v),

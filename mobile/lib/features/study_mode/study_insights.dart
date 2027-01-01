@@ -156,16 +156,21 @@ class StudyInsights extends ConsumerWidget {
               color: AppColors.of(context).accentStrong,
             ),
           ),
-          Text(
-            '${d["completed_sessions"]} completed · ${d["abandoned_sessions"]} abandoned',
-          ),
-          Text('Top subject · ${d["top_subject"] ?? "—"}'),
-          Text('Best scene · ${d["best_focus_mode"] ?? "—"}'),
-          Text(
-            'Distractions · ${d["distraction_strikes"] ?? "Tracking incomplete"}',
-          ),
-          Text(
-            'Recall · ${accuracy is num ? "${accuracy.round()}%" : "No answers"}',
+          ExpansionTile(
+            title: const Text('Session details'),
+            children: [
+              Text(
+                '${d["completed_sessions"]} completed · ${d["abandoned_sessions"]} abandoned',
+              ),
+              Text('Top subject · ${d["top_subject"] ?? "—"}'),
+              Text('Best scene · ${d["best_focus_mode"] ?? "—"}'),
+              Text(
+                'Distractions · ${d["distraction_strikes"] ?? "Tracking incomplete"}',
+              ),
+              Text(
+                'Recall · ${accuracy is num ? "${accuracy.round()}%" : "No answers"}',
+              ),
+            ],
           ),
         ],
         Text('Pure focus streak · ${d["pure_focus_streak"]} days'),

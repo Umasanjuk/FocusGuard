@@ -162,34 +162,40 @@ class _HeatmapState extends State<Heatmap> {
           : 'Partial or ineligible';
       final label =
           '${locale.formatFullDate(day)} · ${today ? "Today · " : ""}$status';
-      void show() => showModalBottomSheet<void>(
-        context: context,
-        useSafeArea: true,
-        builder: (_) => SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: Theme.of(context).textTheme.titleMedium),
-              if (row != null) ...[
-                Text('Tracking · ${row['coverage']}'),
-                Text('Total · ${(row['total_ms'] as int) ~/ 60000} min'),
-                Text(
-                  'Counted · ${(row['goal_counted_ms'] as int) ~/ 60000} min',
-                ),
-                Text('Goal · ${row['target_minutes'] ?? "None"}'),
-                Text(
-                  row['checked_at_ms'] != null
-                      ? 'Checked in'
-                      : row['qualified_focus_ms'] != null
-                      ? 'Verified focus'
-                      : 'No check-in recorded',
-                ),
+      void show() {
+        if (!expanded) {
+          setState(() => expanded = true);
+        }
+        showModalBottomSheet<void>(
+          context: context,
+          useSafeArea: true,
+          builder: (_) => SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: Theme.of(context).textTheme.titleMedium),
+                if (row != null) ...[
+                  Text('Tracking · ${row['coverage']}'),
+                  Text('Total · ${(row['total_ms'] as int) ~/ 60000} min'),
+                  Text(
+                    'Counted · ${(row['goal_counted_ms'] as int) ~/ 60000} min',
+                  ),
+                  Text('Goal · ${row['target_minutes'] ?? "None"}'),
+                  Text(
+                    row['checked_at_ms'] != null
+                        ? 'Checked in'
+                        : row['qualified_focus_ms'] != null
+                        ? 'Verified focus'
+                        : 'No check-in recorded',
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
-        ),
-      );
+        );
+      }
+
       return Semantics(
         label: label,
         button: true,
@@ -366,9 +372,10 @@ class _HeatmapState extends State<Heatmap> {
       space,
       MilestoneProgress(streak),
       smallSpace,
-      const Text(
-        'Streaks cross months and years. Total Days counts qualifying days in retained history.',
-      ),
+      if (expanded)
+        const Text(
+          'Streaks cross months and years. Total Days counts qualifying days in retained history.',
+        ),
       if (expanded) ...[
         const Text('✓ Achieved   × Missed   − Partial or unknown   □ Today'),
         Text(
@@ -377,7 +384,7 @@ class _HeatmapState extends State<Heatmap> {
               : 'Check in or complete five minutes of verified focus.',
         ),
       ],
-      GalleryLink(progress: widget.progress),
+      if (expanded) GalleryLink(progress: widget.progress),
     ], padding: 14);
   }
 }

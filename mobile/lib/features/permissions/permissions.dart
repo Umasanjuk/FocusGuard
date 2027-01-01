@@ -1,10 +1,18 @@
+import 'tutorials/tutorial_sheet.dart';
+import 'tutorials/tutorial_catalog.dart';
 import 'usage_diagnostics.dart';
 import '../../shared/widgets/ui.dart';
 
-class Permissions extends ConsumerWidget {
+class Permissions extends ConsumerStatefulWidget {
   const Permissions({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<Permissions> createState() => _PermissionsState();
+}
+
+class _PermissionsState extends ConsumerState<Permissions> {
+  Guide? managing;
+  @override
+  Widget build(BuildContext context) {
     final data = ref.watch(today).valueOrNull;
     String when(int value) => value == 0
         ? 'None yet'
@@ -12,62 +20,91 @@ class Permissions extends ConsumerWidget {
             value,
           ).toLocal().toString().split('.').first;
     final monitor = data?.monitor;
-    Widget step(
-      String key,
-      String title,
-      String detail,
-      bool ready, {
-      bool optional = false,
-    }) => Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Sheet([
-        Row(
-          children: [
-            Icon(
-              ready ? Icons.check_circle : Icons.circle_outlined,
-              color: ready
-                  ? AppColors.of(context).success
-                  : AppColors.of(context).muted,
+    final ready = {
+      Guide.usage: data?.usage == true,
+      Guide.access: data?.access == true,
+      Guide.overlay: data?.overlay == true,
+      Guide.notifications: data?.notifications == true,
+      Guide.battery: data?.battery == true,
+    };
+    final next = ready.keys.where((g) => !ready[g]!).firstOrNull;
+    final count = ready.values.where((v) => v).length;
+    Widget step(Guide guide) {
+      final done = ready[guide] == true;
+      final current = guide == next;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Sheet([
+          InkWell(
+            onTap: () => showGuide(context, ref, guide),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Row(
+                children: [
+                  Icon(
+                    done ? Icons.check_circle : Icons.play_circle_outline,
+                    color: done
+                        ? AppColors.of(context).success
+                        : AppColors.of(context).primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      guide.title,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  if (done)
+                    const Text('Done')
+                  else
+                    const Icon(Icons.chevron_right),
+                ],
+              ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium,
+          ),
+          if (current) ...[
+            Text(guide.purpose),
+            if (guide.disclosure != null) Text(guide.disclosure!),
+            Wrap(
+              spacing: 6,
+              children: [
+                AppButton(
+                  compact: true,
+                  variant: AppButtonVariant.secondary,
+                  onPressed: () => showGuide(context, ref, guide),
+                  child: const Text('Watch guide'),
+                ),
+                AppButton(
+                  compact: true,
+                  onPressed: () => openGuideTarget(context, ref, guide),
+                  child: Text(
+                    guide.disclosure == null ? 'Open Settings' : 'Continue',
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (done) ...[
+            if (managing == guide && guide.disclosure != null)
+              Text(guide.disclosure!),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: AppButton(
+                compact: true,
+                variant: AppButtonVariant.text,
+                onPressed: () async {
+                  setState(() => managing = guide);
+                  await openGuideTarget(context, ref, guide, managing: true);
+                  if (mounted) setState(() => managing = null);
+                },
+                child: const Text('Enabled · Manage'),
               ),
             ),
           ],
-        ),
-        smallSpace,
-        Text(detail),
-        smallSpace,
-        Align(
-          alignment: Alignment.centerLeft,
-          child: AppButton(
-            variant: AppButtonVariant.text,
-            onPressed: () async {
-              if (key == 'usage' || key == 'access') {
-                final ok = await confirm(
-                  context,
-                  title,
-                  detail,
-                  'Agree and open settings',
-                );
-                if (!ok || !context.mounted) return;
-              }
-              await commit(context, ref, (a) => a.openSetting(key));
-            },
-            child: Text(
-              ready
-                  ? 'Enabled · Manage'
-                  : optional
-                  ? 'Optional · Open settings'
-                  : 'Open settings',
-            ),
-          ),
-        ),
-      ]),
-    );
+        ], padding: 12),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Protection setup'),
@@ -80,37 +117,22 @@ class Permissions extends ConsumerWidget {
         ],
       ),
       body: Body([
-        const Heading('Your device', 'Set up protection'),
+        Text(
+          '$count of ${ready.length} ready',
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        smallSpace,
+        LinearProgressIndicator(value: count / ready.length),
+        smallSpace,
         const Text(
-          'Return here after each step. You can decline any permission or turn it off in Android Settings.',
+          'You can decline any step or turn it off in Settings. Alerts and battery changes are optional.',
         ),
         space,
-        step(
-          'usage',
-          'Usage access',
-          'FocusGuard reads activity times across apps for all-app screen time, opens and session recovery. Wellbeing history and diagnostics stay on this device. Linked builds can optionally sync selected app usage. Declining leaves reports incomplete and disables usage recovery.',
-          data?.usage == true,
-        ),
-        step(
-          'access',
-          'Accessibility service',
-          'FocusGuard uses app identifiers and window changes across apps for local screen-time history, diagnostics, app limits and Study Mode blocking. It never reads screen text or passwords or performs gestures. Optional cloud sync in linked builds shares selected usage and rules, not detailed wellbeing history or diagnostics. Decline to leave live blocking off.',
-          data?.access == true,
-        ),
-        step(
-          'overlay',
-          'Display over other apps',
-          'Allow FocusGuard to display a pause over selected apps. Some protected screens may suppress overlays.',
-          data?.overlay == true,
-        ),
-        step(
-          'notifications',
-          'Protection alerts',
-          data?.notifications == true
-              ? 'Receive monitoring interruption alerts and optional wellness reminders.'
-              : 'Alerts are off. Check Protection Health manually. To restore alerts, open App info → Notifications and allow protection alerts.',
-          data?.notifications == true,
-          optional: true,
+        for (final guide in ready.keys) step(guide),
+        ListTile(
+          title: const Text('Background activity'),
+          trailing: const Icon(Icons.play_circle_outline),
+          onTap: () => showGuide(context, ref, Guide.autostart),
         ),
         Sheet([
           AppToggle(
@@ -125,18 +147,16 @@ class Permissions extends ConsumerWidget {
                   )
                 : null,
           ),
-          const Text(
-            'Background checks run at intervals of at least 15 minutes. Doze may delay them. A force stop requires you to reopen FocusGuard.',
+          const ExpansionTile(
+            title: Text('About background checks'),
+            children: [
+              Text(
+                'Background checks run at intervals of at least 15 minutes. Doze may delay them. A force stop requires you to reopen FocusGuard.',
+              ),
+            ],
           ),
         ]),
         space,
-        step(
-          'battery',
-          'Battery settings',
-          'If monitoring stops, open App info → Battery → App battery usage and review Unrestricted where available. This may increase power use.',
-          data?.battery == true,
-          optional: true,
-        ),
         if (data?.vivo == true) ...[
           Sheet([
             Text(

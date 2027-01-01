@@ -7,7 +7,8 @@ import 'charts.dart';
 import 'wellbeing_repository.dart';
 
 class VisualAnalytics extends ConsumerStatefulWidget {
-  const VisualAnalytics(this.budgets, {super.key});
+  const VisualAnalytics(this.budgets, {super.key, this.footer});
+  final Widget? footer;
   final List<Budget> budgets;
   @override
   ConsumerState<VisualAnalytics> createState() => _VisualState();
@@ -19,59 +20,78 @@ class _VisualState extends ConsumerState<VisualAnalytics> {
   Widget build(BuildContext context) {
     final snapshot = ref.watch(reports(period));
     final report = snapshot.valueOrNull;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          children: [
-            for (final (i, p) in Period.values.indexed)
-              AppChip(
-                label: Text(const ['Today', 'Yesterday', 'Week', 'Month'][i]),
-                showCheckmark: false,
-                selected: period == p,
-                onSelected: (_) => setState(() => period = p),
-              ),
-          ],
-        ),
-        space,
-        if (report != null)
-          CheckIn(report.progress, () => ref.invalidate(reports)),
-        if (report == null)
-          Text(
-            snapshot.isLoading
-                ? 'Reading screen time…'
-                : 'Screen time unavailable',
-          )
-        else
-          ReportView(report, period, key: ValueKey(period)),
-        if (report != null) GalleryLink(progress: report.progress),
-        if (widget.budgets.isNotEmpty) ...[
-          space,
-          Sheet([
-            Text(
-              'Today’s selected limits',
-              style: Theme.of(context).textTheme.titleLarge,
+    final large = MediaQuery.textScalerOf(context).scale(14) > 16;
+    return SafeArea(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 3,
+              children: [
+                for (final (i, p) in Period.values.indexed)
+                  AppChip(
+                    label: Text(
+                      i == 1 && large
+                          ? 'Yesterday'
+                          : const ['Today', 'Yest', 'Week', 'Month'][i],
+                    ),
+                    showCheckmark: false,
+                    selected: period == p,
+                    onSelected: (_) => setState(() => period = p),
+                  ),
+              ],
             ),
-            for (final b in widget.budgets) ...[
-              space,
-              Text(b.app.label),
+          ),
+          Expanded(
+            child: Body([
               Text(
-                b.enabled
-                    ? '${duration(b.secondsUsed)} of ${duration(b.allowance)}'
-                    : 'Paused',
+                'Your patterns',
+                style: Theme.of(context).textTheme.titleLarge,
               ),
-              if (b.enabled && b.allowance > 0)
-                LinearProgressIndicator(
-                  value: (b.secondsUsed / b.allowance).clamp(0, 1).toDouble(),
-                  minHeight: 7,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-            ],
-          ]),
+              if (report != null)
+                CheckIn(report.progress, () => ref.invalidate(reports)),
+              if (report == null)
+                Text(
+                  snapshot.isLoading
+                      ? 'Reading screen time…'
+                      : 'Screen time unavailable',
+                )
+              else
+                ReportView(report, period, key: ValueKey(period)),
+              if (report != null) GalleryLink(progress: report.progress),
+              if (widget.budgets.isNotEmpty) ...[
+                space,
+                Sheet([
+                  Text(
+                    'Today’s selected limits',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  for (final b in widget.budgets) ...[
+                    space,
+                    Text(b.app.label),
+                    Text(
+                      b.enabled
+                          ? '${duration(b.secondsUsed)} of ${duration(b.allowance)}'
+                          : 'Paused',
+                    ),
+                    if (b.enabled && b.allowance > 0)
+                      LinearProgressIndicator(
+                        value: (b.secondsUsed / b.allowance)
+                            .clamp(0, 1)
+                            .toDouble(),
+                        minHeight: 7,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                  ],
+                ]),
+              ],
+              if (widget.footer != null) ...[space, widget.footer!],
+            ]),
+          ),
         ],
-      ],
+      ),
     );
   }
 }
@@ -122,7 +142,14 @@ class ReportView extends StatelessWidget {
                     const SizedBox(width: 10),
                     Expanded(
                       child: i < 5
-                          ? item(a)
+                          ? DefaultTextStyle.merge(
+                              style: TextStyle(
+                                fontWeight: i < 3
+                                    ? FontWeight.w700
+                                    : FontWeight.normal,
+                              ),
+                              child: item(a),
+                            )
                           : ExpansionTile(
                               tilePadding: EdgeInsets.zero,
                               title: item(a),
