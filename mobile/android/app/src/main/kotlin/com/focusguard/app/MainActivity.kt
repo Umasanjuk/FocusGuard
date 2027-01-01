@@ -238,6 +238,7 @@ class MainActivity : FlutterActivity() {
                         app.protection.configure(call.method,call.arguments == true)
                         null
                     }
+                    "monitoringSummary" -> app.wellbeing.summary()
                     "usageReport" -> report(call.arguments as String)
                     "iconPath" -> app.icons.path(call.arguments as String)
                     "challenge" -> app.enforcement.challenge(app.store,

@@ -7,6 +7,8 @@ class NativeBridge {
 
   Future<bool> celebrationClear() async =>
       await _channel.invokeMethod<bool>('celebrationClear') ?? false;
+  Future<Map<String, dynamic>?> monitoringSummary() =>
+      _channel.invokeMapMethod<String, dynamic>('monitoringSummary');
   Future<String?> parity() => _channel.invokeMethod<String>('wellbeingParity');
   Future<bool> refreshWellbeing() async =>
       await _channel.invokeMethod<bool>('refreshWellbeing') ?? false;

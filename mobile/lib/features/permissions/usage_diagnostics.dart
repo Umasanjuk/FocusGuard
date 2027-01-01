@@ -1,3 +1,5 @@
+import 'tutorials/tutorial_catalog.dart';
+import 'tutorials/tutorial_sheet.dart';
 import 'dart:async';
 import 'package:flutter/services.dart';
 import '../../core/platform/native_bridge.dart';
@@ -63,6 +65,8 @@ class _UsageDiagnosticsState extends ConsumerState<UsageDiagnostics> {
     return Scaffold(
       appBar: AppBar(title: const Text('Usage Diagnostics')),
       body: Body([
+        const MonitoringSummary(),
+        smallSpace,
         Sheet([
           Text(
             'Wellbeing Parity',
@@ -223,5 +227,156 @@ class _ProtectionStatusState extends State<ProtectionStatus> {
       trailing: const Icon(Icons.chevron_right),
       onTap: () => context.push('/setup'),
     );
+  }
+}
+
+/// Reads the latest committed snapshot. Opening this card never starts a
+/// recovery or refreshes the collector heartbeat.
+class MonitoringSummary extends ConsumerStatefulWidget {
+  const MonitoringSummary({super.key});
+  @override
+  ConsumerState<MonitoringSummary> createState() => _MonitoringSummaryState();
+}
+
+class _MonitoringSummaryState extends ConsumerState<MonitoringSummary> {
+  late final AppLifecycleListener lifecycle;
+  Timer? timer;
+  Map<String, dynamic>? snapshot;
+  bool loading = true;
+  int version = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    lifecycle = AppLifecycleListener(onResume: start, onPause: stop);
+    start();
+  }
+
+  void start() {
+    stop();
+    refresh();
+    timer = Timer.periodic(const Duration(seconds: 20), (_) => refresh());
+  }
+
+  void stop() {
+    timer?.cancel();
+    version++;
+  }
+
+  Future<void> refresh() async {
+    final current = ++version;
+    Map<String, dynamic>? data;
+    try {
+      data = await protectionBridge.monitoringSummary().timeout(
+        const Duration(seconds: 4),
+      );
+    } on Exception {
+      data = null;
+    }
+    if (mounted && current == version) {
+      setState(() {
+        snapshot = data;
+        loading = false;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    stop();
+    lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = snapshot;
+    final percent = data?['coveragePercent'] as num?;
+    final at = data?['at'] as int?;
+    final age = data?['tickAge'] as int?;
+    final measured = percent == null
+        ? 'Unavailable'
+        : percent > 0 && percent < .1
+        ? '<0.1%'
+        : '${(percent * 10).floor() / 10}%';
+    String time(String key) {
+      final ms = data?[key] as int?;
+      if (ms == null) return 'Unavailable';
+      return ms > 0 && ms < 1000
+          ? '<1 s'
+          : '${ms ~/ 3600000}h ${ms ~/ 60000 % 60}m ${ms ~/ 1000 % 60}s';
+    }
+
+    return Sheet([
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Monitoring today',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+          AppIconButton(
+            tooltip: 'Refresh monitoring',
+            onPressed: refresh,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      if (data == null)
+        Text(
+          loading ? 'Checking monitoring…' : 'Monitoring details unavailable',
+        )
+      else ...[
+        Text('Live monitoring · ${data["live"]}'),
+        if (age != null && age >= 0)
+          Text(
+            'Collector heartbeat · ${age ~/ 1000}s ago',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        smallSpace,
+        Text(
+          'Coverage so far · $measured${data["coverage"] == "PARTIAL" ? " · Partial" : ""}',
+        ),
+        Text('Live usage · ${time("liveMs")}'),
+        Text('Recovered usage · ${time("recoveredMs")}'),
+        if ((data['importedMs'] as int? ?? 0) > 0)
+          Text('Imported usage · ${time("importedMs")}'),
+        smallSpace,
+        Text('Latest interruption · ${data["reason"] ?? "None recorded"}'),
+        if (at != null)
+          Text(
+            DateTime.fromMillisecondsSinceEpoch(at).toString().split('.').first,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        if (data['guide'] == true) ...[
+          smallSpace,
+          const Text(
+            'Repeated gaps around 15 minutes. Background limits may be interrupting monitoring.',
+          ),
+          AppButton(
+            compact: true,
+            variant: AppButtonVariant.secondary,
+            onPressed: () => showGuide(context, ref, Guide.battery),
+            child: const Text('Battery settings guide'),
+          ),
+          AppButton(
+            compact: true,
+            variant: AppButtonVariant.text,
+            onPressed: () => showGuide(context, ref, Guide.autostart),
+            child: const Text('Background activity guide'),
+          ),
+        ],
+        const ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: Text('How to read this'),
+          children: [
+            Text(
+              'Coverage is the share of today with verified monitoring. Recovered history can add usage without restoring coverage. Times use each stored session segment’s original source.',
+            ),
+          ],
+        ),
+      ],
+    ], padding: 12);
   }
 }

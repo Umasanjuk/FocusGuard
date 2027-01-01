@@ -82,6 +82,49 @@ class CoverageDbTest {
         assertEquals("PARTIAL",value("min(coverage)"))
         assertEquals("PARTIAL",value("max(coverage)"))
     }
+    @Test fun quarterHourRecoveryCannotManufactureCoverage() = database {
+        val a = start("2026-03-02")
+        flush(a,a+14844)
+        repeat(4) { index ->
+            val from = a+14844+index*900000L
+            flush(from,from+900000,"SERVICE_GAP",usage=true)
+        }
+        assertEquals("14844",value("covered_ms"))
+        assertEquals("3600000",value("total_ms"))
+        assertEquals("PARTIAL",value("coverage"))
+        assertEquals("0",value("count(discipline_result)"))
+        assertEquals("0",value("(SELECT count(*) FROM wellbeing_rewards)"))
+    }
+
+    @Test fun overnightWithoutBindingRemainsPartial() = database {
+        val a = start("2026-03-02")
+        flush(a,a+hour)
+        flush(a+hour,a+7*hour,"SERVICE_GAP")
+        assertEquals(hour,value("covered_ms").toLong())
+        assertEquals("0",value("total_ms"))
+        assertEquals("PARTIAL",value("coverage"))
+    }
+
+    @Test fun lateReplayOnlyFillsHolesAndNeverHealsCoverage() = database {
+        val a = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val zone = ZoneId.systemDefault()
+        flush(a,a+10000,zone=zone,usage=true)
+        flush(a+10000,a+hour,"SERVICE_GAP",zone)
+        val store = WellbeingStore(this)
+        val cp = Checkpoint(user,a+hour,a+hour,1,"","",zone.id,a,true)
+        val batch = Batch(cp,cp,a+hour,emptyList(),mapOf("test" to "Test"),null,true)
+        repeat(3) {
+            store.write(batch,listOf(Slice("test",a,a+10000),Slice("test",a+20000,a+40000)))
+        }
+        assertEquals("30000",value("total_ms"))
+        assertEquals("10000",value("covered_ms"))
+        val summary = store.monitoringSummary(a+hour)
+        assertEquals(10000L,summary["liveMs"])
+        assertEquals(20000L,summary["recoveredMs"])
+        assertEquals(0L,summary["importedMs"])
+        assertEquals(100.0/360,summary["coveragePercent"] as Double,0.000001)
+        assertEquals("0",value("(SELECT count(*) FROM wellbeing_rewards)"))
+    }
     @Test fun repeatBatch()=database {
         val a=start("2026-03-02")
         repeat(2) { flush(a,a+5000,usage=true) }

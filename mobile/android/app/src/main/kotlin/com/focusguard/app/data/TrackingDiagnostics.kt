@@ -41,6 +41,20 @@ class TrackingDiagnostics(ctx: Context) : SQLiteOpenHelper(ctx, "tracking_diagno
         }
     }
 
+    // Query by event time because Android can deliver historical exits late.
+    fun latest(kind: String, since: Long = 0): Pair<Long,String>? = runCatching {
+        readableDatabase.rawQuery("""SELECT at,reason FROM events WHERE kind=? AND at>=?
+            ORDER BY at DESC,id DESC LIMIT 1""",arrayOf(kind,since.toString())).use { c ->
+            if (c.moveToFirst()) c.getLong(0) to c.getString(1) else null
+        }
+    }.getOrNull()
+
+    fun periodicGaps(): List<Long> = runCatching {
+        readableDatabase.rawQuery("SELECT at FROM events WHERE kind='PeriodicGap' ORDER BY id DESC LIMIT 12",null).use { c ->
+            buildList { while (c.moveToNext()) add(c.getLong(0)) }
+        }
+    }.getOrDefault(emptyList())
+
     fun clear() {
         writableDatabase.delete("events",null,null)
         writableDatabase.delete("totals",null,null)
@@ -53,7 +67,8 @@ class TrackingDiagnostics(ctx: Context) : SQLiteOpenHelper(ctx, "tracking_diagno
             for (source in listOf("Live","Recovered","Imported","Shield")) appendLine("$source · ${values[source] ?: 0} ms")
         }
         appendLine("Breakdown since diagnostics began")
-        for (kind in listOf("Exit","Overlay","Gap","Process","Transition","Service","Failure")) {
+        for (kind in listOf("Exit","Overlay","Gap","Process","Transition","Service","Failure",
+            "Startup","Collector","Access","Screen","Maintenance","Interruption","Sleep")) {
             readableDatabase.rawQuery("""SELECT at,reason,pkg,generation FROM events
                 WHERE kind=? AND (pkg='' OR pkg=?) ORDER BY id DESC LIMIT 1""",arrayOf(kind,pkg)).use { c ->
                 if (c.moveToFirst()) appendLine("$kind · ${java.util.Date(c.getLong(0))} · ${c.getString(1)} · #${c.getLong(3)}")

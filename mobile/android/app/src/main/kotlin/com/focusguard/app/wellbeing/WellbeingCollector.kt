@@ -22,10 +22,24 @@ class WellbeingCollector(private val host:FocusApplication) {
     private var initial=true
     private var lastWindow=""
     private var epoch=0
+    // Storage-queue state. Requests from maintenance or Flutter never renew a live tick.
+    private val heartbeat = CollectorHeartbeat()
+    private var lastAccess: Boolean? = null
+    private var maintenancePending = false
+    private var lastScreenOff = false
+    private var lastCheckpoint = -1L
     private val tick=object:Runnable {
         override fun run(){
             if(!running) return
-            request()
+            val fired = SystemClock.elapsedRealtime()
+            val at = System.currentTimeMillis()
+            host.worker.post {
+                if (running) {
+                    val interval = heartbeat.tick(fired)
+                    host.diagnostics.event("Collector","Tick $interval ms · queue ${SystemClock.elapsedRealtime()-fired} ms",at=at)
+                    collect()
+                }
+            }
             reader.postDelayed(this,20000)
         }
     }
@@ -33,12 +47,17 @@ class WellbeingCollector(private val host:FocusApplication) {
     fun monitoring(enable:Boolean) {
         host.worker.post {
             running=enable
+            heartbeat.binding(enable) { host.diagnostics.event("CollectorBinding",it) }
             reader.removeCallbacks(tick)
             if(enable) reader.post(tick) else request()
         }
     }
     fun reset() {
         epoch++
+        lastAccess = null
+        heartbeat.binding(false) {}
+        lastCheckpoint = -1L
+        maintenancePending = false
         scheduled=false
         initial=true
         runCatching { androidx.work.WorkManager.getInstance(host).cancelUniqueWork(WellbeingMaintenanceWorker.NAME); androidx.work.WorkManager.getInstance(host).cancelUniqueWork(WellbeingReminderWorker.NAME) }
@@ -55,6 +74,37 @@ class WellbeingCollector(private val host:FocusApplication) {
             collect()
         }
     }
+    fun summary(): Map<String,Any> {
+        val now = host.clockSample()
+        val monitor = host.protection
+        val enabled = monitor.enabled
+        val log = host.diagnostics
+        val tickAge = heartbeat.age(now.elapsed)
+        val commitAge = heartbeat.savedAge(now.elapsed)
+        return buildMap {
+            putAll(host.store.wellbeing.monitoringSummary(now.wall))
+            put("live", MonitoringEvidence.live(enabled,monitor.bound,monitor.healthy,
+                Device.usage(host),tickAge,commitAge))
+            put("tickAge",tickAge)
+            put("guide",MonitoringEvidence.suggestGuide(enabled,log.periodicGaps(),now.wall))
+            val last = listOfNotNull(log.latest("Interruption"),log.latest("Gap"))
+                .maxByOrNull { it.first }
+            if (last != null) {
+                put("reason",last.second)
+                put("at",last.first)
+            }
+        }
+    }
+
+    fun maintenance(done: (Boolean)->Unit) {
+        host.worker.post {
+            host.diagnostics.event("Maintenance","WorkManager check")
+            maintenancePending = true
+            callbacks.add(done)
+            collect()
+        }
+    }
+
     fun request(done:((Boolean)->Unit)?=null) {
         host.worker.post {
             if(done!=null) callbacks.add(done)
@@ -121,6 +171,8 @@ class WellbeingCollector(private val host:FocusApplication) {
         if(busy){ again=true; return }
         busy=true
         val generation=epoch
+        val maintenance=maintenancePending
+        maintenancePending=false
         val listeners=callbacks.toList()
         callbacks.clear()
         fun complete(ok:Boolean) {
@@ -132,6 +184,10 @@ class WellbeingCollector(private val host:FocusApplication) {
             }
         }
         fun failed(e:Throwable) {
+            if (generation == epoch) {
+                heartbeat.commit(-1L)
+                host.diagnostics.event("Interruption","Collector failed · "+e.javaClass.simpleName)
+            }
             Log.w("FocusGuard","Wellbeing snapshot: "+e.javaClass.simpleName)
             complete(false)
         }
@@ -146,6 +202,7 @@ class WellbeingCollector(private val host:FocusApplication) {
             val snapshot=hints.snapshot()
             val pending=snapshot.events
             val cold=initial
+            val previouslyOff = lastCheckpoint == prior.wall && lastScreenOff
             reader.post {
                 try {
                     val zone=ZoneId.systemDefault()
@@ -153,6 +210,16 @@ class WellbeingCollector(private val host:FocusApplication) {
                     val start=prior.wall.coerceIn(cutoff,now.wall)
                     val permitted=Device.usage(host)
                     val awake=Device.unlocked(host)
+                    val interactive = runCatching {
+                        host.getSystemService(PowerManager::class.java)?.isInteractive
+                    }.getOrNull()
+                    host.worker.post {
+                        if (generation == epoch && permitted != lastAccess) {
+                            lastAccess = permitted
+                            host.diagnostics.event("Access",if (permitted) "Usage access available" else "Usage access off",at=now.wall)
+                            if (!permitted) host.diagnostics.event("Interruption","Usage access was unavailable",at=now.wall)
+                        }
+                    }
                     val sameBoot=prior.boot==now.boot && now.boot>=0
                     val drift=kotlin.math.abs((now.wall-prior.wall)-(now.elapsed-prior.elapsed))
                     var issue=when {
@@ -180,6 +247,12 @@ class WellbeingCollector(private val host:FocusApplication) {
                     val slept = !prior.awake && events.firstOrNull { it.time>=start }?.kind in
                         setOf(null,Kind.UNLOCK,Kind.INTERACTIVE,Kind.OFF,Kind.LOCK)
                     if(issue=="SERVICE_GAP" && slept && running && prior.wall>=cutoff) issue=null
+                    val longInterval = now.wall-start>60000 && prior.wall>0
+                    val evidence = if (longInterval && permitted && sameBoot && drift<=3000) {
+                        events.filter { it.time>=start && it.kind in setOf(Kind.OFF,Kind.INTERACTIVE,Kind.UNLOCK,Kind.LOCK) }
+                    } else emptyList()
+                    val off = longInterval && permitted && sameBoot && drift<=3000 && interactive==false &&
+                        MonitoringEvidence.screenOff(events,start,interactive,previouslyOff)
                     val classifier=WellbeingAppClassifier(host)
                     val recovered=if(replayFrom<start) WellbeingTimeline.replay(events,emptyList(),
                         replayFrom,start,"","",false).ranges else emptyList()
@@ -217,6 +290,31 @@ class WellbeingCollector(private val host:FocusApplication) {
                             }
                             if(until<slices.size) host.worker.post { commit(until) }
                             else {
+                                lastCheckpoint = now.wall
+                                lastScreenOff = interactive == false
+                                heartbeat.commit(if (permitted) now.elapsed else -1L)
+                                // Diagnostics never feed back into the coverage decision above.
+                                runCatching {
+                                    val log = host.diagnostics
+                                    for (edge in evidence.takeLast(12)) {
+                                        log.event("Screen",edge.kind.name,at=edge.time)
+                                    }
+                                    if (longInterval && (off || slept && issue==null)) {
+                                        log.event("Sleep",if (off) "Screen off throughout sampled interval"
+                                            else "Idle interval accepted by existing sleep rule",at=now.wall)
+                                    }
+                                    if (issue != null && issue != "USAGE_REVOKED") {
+                                        val enabled = runCatching { host.protection.enabled }.getOrNull()
+                                        val bound = host.protection.bound
+                                        val exit = log.latest("Process",start)?.takeIf { it.first<=now.wall }?.second
+                                        val periodic = MonitoringEvidence.periodicGap(issue,now.wall-start,enabled,off)
+                                        val reason = MonitoringEvidence.interruption(issue,enabled,bound,
+                                            cold && prior.wall>0,exit,maintenance,off)
+                                        log.event("Interruption",reason,at=now.wall)
+                                        log.event(if (periodic) "PeriodicGap" else "Checkpoint",
+                                            "${now.wall-start} ms · enabled=$enabled bound=$bound worker=$maintenance cold=$cold",at=now.wall)
+                                    }
+                                }
                                 initial=false
                                 hints.ack(snapshot)
                                 complete(permitted)

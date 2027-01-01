@@ -82,6 +82,29 @@ void main() {
     expect(await db.query('focus_mode_unlocks'), before);
     expect(await db.query('focus_xp_ledger'), isEmpty);
   });
+  test(
+    'late usage on a partial day never creates duplicate or Discipline awards',
+    () async {
+      final db = await fixture();
+      addTearDown(db.close);
+      final before = await seedRun(db, 3, partial: {2});
+      final owner = before.awards.single.user;
+      expect(before.awards.single.gold, isFalse);
+      for (final amount in [5500000, 5700000, 5700000]) {
+        await db.update('wellbeing_days', {
+          'total_ms': amount,
+          'goal_counted_ms': amount,
+          'covered_ms': 14844,
+        }, where: "coverage='PARTIAL'");
+        final after = await db.transaction(
+          (t) => evaluate(t, owner, DateTime(2026, 1, 2)),
+        );
+        expect(after.awards.single.kind, 'CONSISTENCY');
+        expect(after.xp, before.xp);
+        expect(after.goals.total, 2);
+      }
+    },
+  );
   test('miss and rebuild never pay twice', () async {
     final p = await seedRun(await fixture(), 7, missed: {3});
     expect(p.awards.length, 2);

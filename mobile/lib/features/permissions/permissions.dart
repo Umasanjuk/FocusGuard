@@ -233,6 +233,11 @@ class _PermissionsState extends ConsumerState<Permissions> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             smallSpace,
+            const ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text('Monitoring details'),
+              children: [MonitoringSummary()],
+            ),
             Text(
               'Active app · ${monitor.activePackage.isEmpty ? "Idle" : monitor.activePackage}',
             ),

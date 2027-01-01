@@ -10,6 +10,30 @@ data class Batch(val prior: Checkpoint, val next: Checkpoint, val start: Long, v
                  val labels: Map<String,String>, val issue: String?, val awake: Boolean)
 
 class WellbeingStore(private val db: SQLiteDatabase) {
+    /** Read-only, all-app figures. A session keeps its original source on extension. */
+    fun monitoringSummary(now: Long): Map<String, Any> {
+        val day = time(now, ZoneId.systemDefault()).toLocalDate().toString()
+        return db.rawQuery("""SELECT d.covered_ms,d.day_start_ms,d.day_end_ms,d.coverage,
+            coalesce(sum(CASE WHEN s.source='LIVE' THEN s.duration_ms ELSE 0 END),0),
+            coalesce(sum(CASE WHEN s.source='RECOVERED' THEN s.duration_ms ELSE 0 END),0),
+            coalesce(sum(CASE WHEN s.source='IMPORTED' THEN s.duration_ms ELSE 0 END),0)
+            FROM wellbeing_days d LEFT JOIN wellbeing_sessions s ON s.user_id=d.user_id
+            AND s.usage_date=d.usage_date AND s.kind='USAGE'
+            WHERE d.usage_date=? GROUP BY d.user_id""",arrayOf(day)).use { c ->
+            if (!c.moveToFirst()) return emptyMap()
+            val elapsed = minOf(now, c.getLong(2)) - c.getLong(1)
+            buildMap {
+                put("coverage", c.getString(3))
+                if (elapsed > 0 && c.getLong(0) in 0..elapsed && c.getString(3) !in listOf("UNKNOWN","INVALID")) {
+                    put("coveragePercent", c.getLong(0) * 100.0 / elapsed)
+                }
+                put("liveMs", c.getLong(4))
+                put("recoveredMs", c.getLong(5))
+                put("importedMs", c.getLong(6))
+            }
+        }
+    }
+
     fun checkpoint(): Checkpoint? = db.rawQuery("""SELECT p.user_id,s.last_reconciled_ms,s.last_elapsed_ms,
         s.boot_count,s.active_package,s.shielded,s.timezone,s.session_start_ms,s.screen_interactive FROM wellbeing_preferences p
         LEFT JOIN wellbeing_tracking_state s ON s.singleton=1 WHERE p.enabled=1""",null).use { c ->

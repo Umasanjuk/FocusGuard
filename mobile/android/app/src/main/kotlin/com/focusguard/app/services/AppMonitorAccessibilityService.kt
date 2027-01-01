@@ -68,6 +68,10 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         }
     }
     private val receiver = MidnightResetReceiver { action ->
+        if (action in setOf(Intent.ACTION_SCREEN_OFF, Intent.ACTION_SHUTDOWN,
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT)) {
+            record("Screen", action.substringAfterLast('.'))
+        }
         when (action) {
             Intent.ACTION_SCREEN_OFF, Intent.ACTION_SHUTDOWN -> switchTo("", true)
             Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON -> if (Device.unlocked(this)) {
@@ -473,9 +477,9 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     }
 
     private fun detach(reason: String) {
-        host.worker.post { host.wellbeing.monitoring(false) }
         record("Service",reason)
         if (host.invalidation.listener !== invalidate) return
+        host.worker.post { host.wellbeing.monitoring(false) }
         host.invalidation.listener = null
         connected = false
         host.protection.disconnect()

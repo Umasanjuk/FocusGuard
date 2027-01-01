@@ -15,7 +15,7 @@ class WellbeingMaintenanceWorker(ctx:Context,params:WorkerParameters):Worker(ctx
         if (!app.getDatabasePath(FocusApplication.FILE).exists()) return Result.success()
         val completed=CountDownLatch(1)
         var ok=false
-        app.wellbeing.request { ok=it; completed.countDown() }
+        app.wellbeing.maintenance { ok=it; completed.countDown() }
         return if(maintenanceSucceeded(completed.await(90,TimeUnit.SECONDS),ok)) Result.success() else Result.retry()
     }
 

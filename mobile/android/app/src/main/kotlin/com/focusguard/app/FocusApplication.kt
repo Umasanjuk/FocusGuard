@@ -22,6 +22,10 @@ class FocusApplication : Application() {
         worker.post {
             if (erasure.pending) runCatching { erase() }
             else {
+                if (getDatabasePath(FILE).exists()) {
+                    diagnostics.event("Startup", "Process started")
+                    runCatching { protection.exits() }
+                }
                 runCatching { CaptureCache(cacheDir).clean() }
                 if (getDatabasePath(FILE).exists()) study.refresh(false)
             }
