@@ -104,6 +104,7 @@ class ProfileDetails extends ConsumerWidget {
             for (final e in {
               'Full Name': person.fullName,
               'Email Address': person.email,
+              'Phone': person.phone,
               ...local.fields,
               'Member Since (local profile)': MaterialLocalizations.of(
                 context,
@@ -116,7 +117,7 @@ class ProfileDetails extends ConsumerWidget {
                   color: AppColors.of(context).textSecondary,
                 ),
               ),
-              Text(e.value),
+              Text(e.value.isEmpty ? 'Not provided' : e.value),
             ],
             const Text(
               'Time saved sums decreases across consecutive complete days. History covers up to 730 days.',
@@ -160,6 +161,7 @@ class _EditProfileState extends State<EditProfile> {
   late final draft = {
     'Full Name': widget.person.fullName,
     'Email Address': widget.person.email,
+    'Phone': widget.person.phone,
     ...widget.local.fields,
   };
   late Uint8List? image = widget.local.photo;
@@ -259,6 +261,7 @@ class _EditProfileState extends State<EditProfile> {
         autovalidateMode: AutovalidateMode.onUserInteraction,
         validator: (value) {
           final s = value?.trim() ?? '';
+          if (s == ProfileContacts.reserved) return 'This value is reserved';
           if (key == 'Full Name' && s.isEmpty) return 'Enter your full name';
           if (key == 'Age' &&
               s.isNotEmpty &&
@@ -267,8 +270,14 @@ class _EditProfileState extends State<EditProfile> {
           }
           if (key == 'Email Address' &&
               !widget.local.linked &&
-              !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(s)) {
+              s.isNotEmpty &&
+              !ProfileContacts.validEmail(s)) {
             return 'Enter a valid email';
+          }
+          if (key == 'Phone' &&
+              s.isNotEmpty &&
+              !ProfileContacts.validPhone(s)) {
+            return 'Include your country code, e.g. +91';
           }
           return null;
         },
@@ -325,6 +334,12 @@ class _EditProfileState extends State<EditProfile> {
                 hint: widget.local.linked
                     ? 'Linked email · read-only'
                     : 'Local display only',
+              ),
+              field(
+                'Phone',
+                32,
+                type: TextInputType.phone,
+                hint: 'Optional · Local display only',
               ),
               field('Bio', 160),
               for (final group in options.entries) ...[

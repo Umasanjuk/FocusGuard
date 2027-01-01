@@ -329,14 +329,46 @@ void main() {
   testWidgets('invalid form never commits an account', (tester) async {
     final fake = Fixture();
     await load(tester, fake);
+    await tester.enterText(find.byType(TextFormField).at(1), 'invalid');
+    await tester.enterText(find.byType(TextFormField).at(2), '12345');
     final review = find.text('Review profile');
     await tester.ensureVisible(review);
     await tester.pumpAndSettle();
     await tester.tap(review);
     await tester.pumpAndSettle();
     expect(find.text('Enter a valid email'), findsOneWidget);
+    expect(find.text('Enter your full name'), findsOneWidget);
+    expect(find.textContaining('Include your country code'), findsOneWidget);
+    expect(find.textContaining('outside the supported range'), findsOneWidget);
     expect(fake.user, isNull);
   });
+  for (final pair in const [
+    ('', ''),
+    ('alex@example.org', ''),
+    ('', '+91 99999 99999'),
+  ]) {
+    testWidgets('optional contacts $pair register after confirmation', (
+      t,
+    ) async {
+      final fake = Fixture();
+      await load(t, fake);
+      final values = ['Alex', pair.$1, pair.$2, '30'];
+      for (var i = 0; i < 4; i++) {
+        await t.enterText(find.byType(TextFormField).at(i), values[i]);
+      }
+      final button = find.text('Review profile');
+      await t.ensureVisible(button);
+      await t.pumpAndSettle();
+      await t.tap(button);
+      await t.pumpAndSettle();
+      expect(fake.user, isNull);
+      await t.tap(find.text('Confirm and save'));
+      await t.pumpAndSettle();
+      expect(fake.user!.email, pair.$1);
+      expect(fake.user!.phone, pair.$2.replaceAll(' ', ''));
+      expect(fake.user!.mode, ProtectionMode.gentle);
+    });
+  }
   testWidgets('registration requires confirmation and opens setup', (
     tester,
   ) async {

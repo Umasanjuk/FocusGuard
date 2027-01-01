@@ -59,9 +59,17 @@ class Personal {
   }
 
   Future<void> save(Map<String, String> draft, Uint8List? image) async {
+    if (draft.values.any((v) => v.trim() == ProfileContacts.reserved)) {
+      throw const FormatException('Reserved value');
+    }
     final data = <String, String>{
       for (final e in draft.entries)
-        if (e.value.trim().isNotEmpty && !(linked && e.key == 'Email Address'))
+        // An explicit empty override clears the display value. An absent key
+        // still inherits the original signup contact on older profiles.
+        if ((e.value.trim().isNotEmpty ||
+                e.key == 'Email Address' ||
+                e.key == 'Phone') &&
+            !(linked && e.key == 'Email Address'))
           e.key: e.value.trim(),
       if (image != null) 'portrait': base64Encode(image),
     };

@@ -42,7 +42,7 @@ Uri? cloudOrigin(String value) {
 
 final cloudEnabled = cloudOrigin(cloudEndpoint) != null;
 
-enum Denial { eligibility, ownership, identity }
+enum Denial { eligibility, ownership, identity, contacts }
 
 class CloudError implements Exception {
   final int status;
@@ -153,19 +153,30 @@ class AuthClient {
             for (final key in ['full_name', 'email', 'phone_number'])
               row[key] as String,
           ], encrypt: false);
+    // Registration always uses the encrypted identity, never a login override
+    // or the independent local display profile.
+    final address = login
+        ? (email ?? fields.elementAtOrNull(1) ?? '').trim()
+        : fields[1];
+    if (!ProfileContacts.validEmail(address) ||
+        (!login &&
+            (!ProfileContacts.validPhone(fields[2]) ||
+                fields[0] == ProfileContacts.reserved))) {
+      throw const CloudError(422, Denial.contacts);
+    }
     final zone = await store.bridge.zone();
     final token =
         await _send(
               login ? 'auth/login' : 'auth/register',
               body: {
-                'email': email ?? fields[1],
+                'email': address,
                 'password': password,
                 if (!login) ...{
                   'profile_id': row!['id'],
                   'age': row['age'],
                   'timezone': zone,
                   'full_name': fields[0],
-                  'phone_number': fields[2],
+                  'phone_number': ProfileContacts.phone(fields[2]),
                 },
               },
             )

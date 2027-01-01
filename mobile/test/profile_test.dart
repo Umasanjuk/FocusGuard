@@ -77,6 +77,11 @@ void main() {
       expect(saved.photo, photo);
       expect(saved.since.toUtc(), DateTime.utc(2026));
       expect(await db.query('user_profile'), before);
+      await saved.save({...fields, 'Email Address': '', 'Phone': ''}, null);
+      final cleared = await reload();
+      expect(cleared.fields['Email Address'], '');
+      expect(cleared.fields['Phone'], '');
+      expect(await db.query('user_profile'), before);
       await saved.save(fields, null);
       expect((await reload()).photo, isNull);
       await db.update('user_profile', {
@@ -87,6 +92,63 @@ void main() {
       expect(linked.linked, isTrue);
       expect(linked.fields.containsKey('Email Address'), isFalse);
       expect(linked.since, saved.since);
+    },
+  );
+  testWidgets(
+    'cleared offline contacts display as Not provided and persist empty overrides',
+    (t) async {
+      const p = Person(
+        fullName: 'Alex',
+        email: 'original@example.org',
+        phone: '+919999999999',
+        age: 26,
+      );
+      final local = Personal(
+        'id',
+        {'Email Address': '', 'Phone': ''},
+        false,
+        DateTime(2026),
+        null,
+      );
+      final messenger = t.binding.defaultBinaryMessenger;
+      String? stored;
+      messenger.setMockMethodCallHandler(profileChannel, (call) async {
+        if (call.method == 'displayProfile') {
+          stored = call.arguments['data'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(profileChannel, null),
+      );
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [reports.overrideWith((ref, period) async => null)],
+          child: MaterialApp(
+            home: Scaffold(body: Body([ProfileDetails(p, local)])),
+          ),
+        ),
+      );
+      Future<void> tap(String text) async {
+        FocusManager.instance.primaryFocus?.unfocus();
+        await t.pumpAndSettle();
+        await t.ensureVisible(find.text(text));
+        await t.pumpAndSettle();
+        await t.tap(find.text(text));
+        await t.pumpAndSettle();
+      }
+
+      await tap('Personal details');
+      expect(find.text('Not provided'), findsNWidgets(2));
+      await tap('Edit Profile');
+      final inputs = find.byType(TextFormField);
+      await t.enterText(inputs.at(3), 'new@example.org');
+      await t.enterText(inputs.at(4), '+919999999999');
+      await t.enterText(inputs.at(3), '');
+      await t.enterText(inputs.at(4), '');
+      await tap('Save Changes');
+      expect(stored, contains('"Email Address":""'));
+      expect(stored, contains('"Phone":""'));
     },
   );
   for (final mode in Brightness.values) {
@@ -221,7 +283,7 @@ void main() {
       const p = Person(
         fullName: 'Test Name',
         email: 'a@example.org',
-        phone: '12345',
+        phone: '+919999999999',
         age: 16,
       );
       final data = Personal('id', {}, true, DateTime(2026), null);
@@ -257,6 +319,9 @@ void main() {
         tester.widget<TextField>(find.byType(TextField).at(3)).readOnly,
         isTrue,
       );
+      await tester.enterText(inputs.at(4), '12345');
+      await tester.pump();
+      expect(find.textContaining('Include your country code'), findsOneWidget);
       await tester.enterText(inputs.at(2), '200');
       await tester.pump();
       expect(find.text('Enter an age from 5 to 120'), findsOneWidget);

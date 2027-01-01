@@ -2,7 +2,7 @@ package com.focusguard.app.data
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.Base64
+import java.util.Base64
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -40,20 +40,38 @@ object ContactVault {
                 generateKey()
             }
         }
+        return cryptFields(values, seal, key, alias)
+    }
+
+    // Bytes outside valid UTF-8 distinguish absence from every legacy string.
+    internal const val ABSENT = "focusguard:contact:absent:v1"
+    private val missing = byteArrayOf(0xff.toByte()) + ABSENT.toByteArray()
+
+    internal fun cryptFields(
+        values: List<String>, seal: Boolean, key: SecretKey, alias: String = ALIAS
+    ): List<String> {
+        if (alias == ALIAS) require(values.size == 3)
         return values.mapIndexed { index, value ->
+            val optional = alias == ALIAS && index in 1..2
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             val field = (if (alias == ALIAS) "contact.v1.$index" else alias).toByteArray()
             if (seal) {
-                require(value.isNotBlank())
+                if (alias == ALIAS) require(value.trim() != ABSENT)
+                val payload = if (optional && value.isBlank()) missing else {
+                    require(value.isNotBlank())
+                    value.toByteArray()
+                }
                 cipher.init(Cipher.ENCRYPT_MODE, key)
                 cipher.updateAAD(field)
                 check(cipher.iv.size == 12)
-                Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray()), Base64.NO_WRAP)
+                Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(payload))
             } else {
-                val bytes = Base64.decode(value, Base64.NO_WRAP)
+                val bytes = Base64.getDecoder().decode(value)
                 cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
                 cipher.updateAAD(field)
-                String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8)
+                val payload = cipher.doFinal(bytes, 12, bytes.size - 12)
+                if (optional && payload.contentEquals(missing)) "" else
+                    payload.decodeToString(throwOnInvalidSequence = true).also { require(it.isNotBlank()) }
             }
         }
     }

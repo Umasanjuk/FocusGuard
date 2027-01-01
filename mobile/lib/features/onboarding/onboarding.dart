@@ -26,7 +26,7 @@ class _OnboardingState extends ConsumerState<Onboarding> {
     final p = Person(
       fullName: values[0],
       email: values[1],
-      phone: values[2].replaceAll(RegExp(r'[ ()-]'), ''),
+      phone: ProfileContacts.phone(values[2]),
       age: int.parse(values[3]),
     );
     final protection = p.mode == ProtectionMode.cognitive
@@ -60,7 +60,11 @@ class _OnboardingState extends ConsumerState<Onboarding> {
         const Text(
           'Set a daily limit for the apps you reach for on autopilot. FocusGuard helps you pause when time is up.',
         ),
-        const SizedBox(height: 28),
+        smallSpace,
+        const Text(
+          'Email and phone are optional offline and only needed for future cloud sync.',
+        ),
+        space,
         for (int i = 0; i < 4; i++) ...[
           TextFormField(
             controller: fields[i],
@@ -93,18 +97,16 @@ class _OnboardingState extends ConsumerState<Onboarding> {
             ),
             validator: (input) {
               final v = input!.trim();
-              if (i == 0 && (v.isEmpty || v.length > 120)) {
+              if (i == 0 &&
+                  (v.isEmpty ||
+                      v.length > 120 ||
+                      v == ProfileContacts.reserved)) {
                 return 'Enter your full name';
               }
-              if (i == 1 &&
-                  (v.length > 254 ||
-                      !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v))) {
+              if (i == 1 && v.isNotEmpty && !ProfileContacts.validEmail(v)) {
                 return 'Enter a valid email';
               }
-              if (i == 2 &&
-                  !RegExp(
-                    r'^\+[1-9]\d{6,14}$',
-                  ).hasMatch(v.replaceAll(RegExp(r'[ ()-]'), ''))) {
+              if (i == 2 && v.isNotEmpty && !ProfileContacts.validPhone(v)) {
                 return 'Include your country code, e.g. +91';
               }
               if (i == 3 &&

@@ -61,6 +61,85 @@ void main() {
     await store.budget(target, 5, true, 5);
   });
   test(
+    'registration refuses missing or reserved canonical contacts before HTTP',
+    () async {
+      var calls = 0;
+      final auth = AuthClient(
+        store,
+        MockClient((_) async {
+          calls++;
+          return http.Response('', 500);
+        }),
+        endpoint: endpoint,
+      );
+      for (final pair in const [
+        ('', ''),
+        ('valid@example.org', ''),
+        ('', '+919999999999'),
+        (ProfileContacts.reserved, '+919999999999'),
+        ('valid@example.org', ProfileContacts.reserved),
+      ]) {
+        await db.update('user_profile', {
+          'email': 'sealed-${pair.$1}',
+          'phone_number': 'sealed-${pair.$2}',
+        });
+        await expectLater(
+          auth.link('safe test passphrase', email: 'display@example.org'),
+          throwsA(
+            isA<CloudError>().having(
+              (e) => e.denial,
+              'reason',
+              Denial.contacts,
+            ),
+          ),
+        );
+      }
+      expect(calls, 0);
+    },
+  );
+  test(
+    'explicit contact completion keeps UUID, age and mode and links only canonical contacts',
+    () async {
+      await db.update('user_profile', {
+        'email': 'sealed-',
+        'phone_number': 'sealed-',
+      });
+      await expectLater(
+        store.completeContacts('alex@example.org', 'bad'),
+        throwsFormatException,
+      );
+      await store.completeContacts('alex@example.org', '+91 99999 99999');
+      final row = (await db.query('user_profile')).single;
+      expect(row['email'], 'sealed-alex@example.org');
+      expect(row['phone_number'], 'sealed-+919999999999');
+      expect(row['age'], 29);
+      expect(row['protection_mode'], 'COGNITIVE_FRICTION');
+      final auth = AuthClient(
+        store,
+        MockClient((request) async {
+          final payload = jsonDecode(request.body) as Json;
+          expect(payload['profile_id'], owner);
+          expect(payload['email'], 'alex@example.org');
+          expect(payload['phone_number'], '+919999999999');
+          return http.Response(
+            jsonEncode({
+              'profile_id': owner,
+              'access_token': 'a',
+              'refresh_token': 'r',
+            }),
+            200,
+          );
+        }),
+        endpoint: endpoint,
+      );
+      await auth.link('safe test passphrase', email: 'display@example.org');
+      await expectLater(
+        store.completeContacts('other@example.org', '+919999999999'),
+        throwsStateError,
+      );
+    },
+  );
+  test(
     'large offline batch stages time, preserves edits and applies a remote grade only once',
     () async {
       vault.value = jsonEncode({

@@ -300,8 +300,8 @@ class ProfilePage extends ConsumerWidget {
       ExpansionTile(
         title: const Text('Privacy & data'),
         children: [
-          Text('Signup email · ${p.email}'),
-          Text(p.phone),
+          Text('Account email · ${p.email.isEmpty ? "Not provided" : p.email}'),
+          Text('Account phone · ${p.phone.isEmpty ? "Not provided" : p.phone}'),
           space,
           Text(
             'Age at signup · ${p.age} · Locked',

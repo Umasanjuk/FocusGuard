@@ -63,6 +63,35 @@ void main() {
     db = await api.database;
   });
   tearDown(() async => db.close());
+  test(
+    'reserved contact plaintext fails before inserting any profile',
+    () async {
+      await expectLater(
+        api.register(
+          const Person(
+            fullName: 'Test',
+            email: ProfileContacts.reserved,
+            phone: '',
+            age: 13,
+          ),
+        ),
+        throwsFormatException,
+      );
+      expect(await db.query('user_profile'), isEmpty);
+    },
+  );
+  test('only successfully decoded blanks are optional', () async {
+    await api.register(
+      const Person(fullName: 'Test', email: '', phone: '', age: 13),
+    );
+    final profile = (await api.overview()).profile!;
+    expect(profile.email, isEmpty);
+    expect(profile.phone, isEmpty);
+    expect(profile.mode, ProtectionMode.cognitive);
+    await db.update('user_profile', {'email': 'bad'});
+    // TestBridge rejects the truncated envelope. The app must propagate it.
+    await expectLater(api.overview(), throwsRangeError);
+  });
 
   test(
     'stricter fields apply now and only weaker fields wait for tomorrow',

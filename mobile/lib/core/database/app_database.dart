@@ -31,6 +31,24 @@ Iterable<String> schemaStatements(String sql) sync* {
   if (statement.isNotEmpty) throw const FormatException('Incomplete SQL');
 }
 
+// Keep the reserved wire label out of all user-entered fields. The actual
+// missing value exists only inside the authenticated native envelope.
+abstract final class ProfileContacts {
+  static const reserved = 'focusguard:contact:absent:v1';
+  static String phone(String input) =>
+      input.trim().replaceAll(RegExp(r'[ ()-]'), '');
+  static bool validEmail(String value) =>
+      value.length <= 254 &&
+      !value.contains(reserved) &&
+      RegExp(
+        r'^[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[^@\s\x00-\x1f]+$',
+      ).hasMatch(value);
+  static bool validPhone(String value) =>
+      RegExp(r'^\+[1-9]\d{6,14}$').hasMatch(phone(value));
+  static bool complete(String email, String number) =>
+      validEmail(email) && validPhone(number);
+}
+
 class AppDatabase implements FocusApi {
   AppDatabase({
     this.bridge = const NativeBridge(),
@@ -113,10 +131,17 @@ class AppDatabase implements FocusApi {
   @override
   Future<void> register(Person profile, {String? profileId}) async {
     final mode = profile.mode;
-    final protected = await bridge.contacts([
+    if ([
       profile.fullName,
       profile.email,
       profile.phone,
+    ].any((v) => v.trim() == ProfileContacts.reserved)) {
+      throw const FormatException('Reserved contact value');
+    }
+    final protected = await bridge.contacts([
+      profile.fullName,
+      profile.email.trim(),
+      profile.phone.trim(),
     ], encrypt: true);
     await (await database).insert('user_profile', {
       'id': profileId ?? _uuid.v4(),
@@ -126,6 +151,49 @@ class AppDatabase implements FocusApi {
       'age': profile.age,
       'protection_mode': mode.code,
       'is_onboarding_complete': 1,
+    });
+  }
+
+  // Explicit cloud setup only. A display-profile save never calls this.
+  Future<void> completeContacts(String email, String number) async {
+    final address = email.trim(), phone = ProfileContacts.phone(number);
+    if (!ProfileContacts.complete(address, phone)) {
+      throw const FormatException('Invalid contacts');
+    }
+    final db = await database;
+    // Never wait on the native storage queue while holding a SQLite write lock.
+    final row = (await db.query('user_profile')).single;
+    if (row['sync_status'] != 'PENDING') throw StateError('Already linked');
+    final current = await bridge.contacts([
+      for (final key in ['full_name', 'email', 'phone_number'])
+        row[key] as String,
+    ], encrypt: false);
+    if ((ProfileContacts.validEmail(current[1]) && address != current[1]) ||
+        (ProfileContacts.validPhone(current[2]) &&
+            phone != ProfileContacts.phone(current[2]))) {
+      throw StateError('Existing contact changed');
+    }
+    final sealed = await bridge.contacts([
+      current[0],
+      address,
+      phone,
+    ], encrypt: true);
+    await db.transaction((tx) async {
+      final latest = (await tx.query('user_profile')).single;
+      if ([
+        'id',
+        'sync_status',
+        'email',
+        'phone_number',
+      ].any((field) => row[field] != latest[field])) {
+        throw StateError('Account contacts changed during setup');
+      }
+      await tx.update(
+        'user_profile',
+        {'email': sealed[1], 'phone_number': sealed[2]},
+        where: 'id=?',
+        whereArgs: [row['id']],
+      );
     });
   }
 
